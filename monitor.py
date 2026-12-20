@@ -13,6 +13,17 @@ def say(msg):
     print(datetime.now().strftime('%m-%d %H:%M:%S'), msg, flush=True)
     logging.info(msg)
 
+def describe_error(err):
+    lines = [line.strip() for line in str(err).splitlines() if line.strip()]
+    message = ' '.join(lines[0].split()) if lines else ''
+    if not message:
+        return type(err).__name__
+    if len(message) > 240:
+        message = message[:237] + '...'
+    if isinstance(err, ValueError):
+        return message
+    return f'{type(err).__name__}: {message}'
+
 def notify(key, title, body, url=''):
     say(f'{title} | {body} {url}')
     if os.name == 'nt':
@@ -89,20 +100,60 @@ def _is_selected(locator):
       return false;
     }"""))
 
+def _visible_locator(locator):
+    for index in range(locator.count()):
+        candidate = locator.nth(index)
+        if candidate.is_visible():
+            return candidate
+    return None
+
+def _wait_visible(locator, timeout=4000):
+    try:
+        locator.first.wait_for(state='visible', timeout=timeout)
+    except Exception:
+        return None
+    return _visible_locator(locator)
+
 def latest(page):
-    option = page.get_by_text('最新',exact=True)
-    if not option.count():
-        raise ValueError('页面没有“最新”排序选项，无法确认最新结果')
-    if not option.first.is_visible():
-        filters = page.get_by_text('筛选',exact=True)
-        if not filters.count():
-            raise ValueError('页面没有“筛选”入口，无法确认最新结果')
-        filters.first.hover(timeout=4000)
-    option.first.click(timeout=4000)
+    options = page.get_by_text(re.compile(r'^最新(?:发布|更新)?$'))
+    option = _visible_locator(options)
+    if option is None:
+        menus = page.locator('.filter, .sort, [class*="filter"], [class*="sort"]')
+        menu = _wait_visible(menus, timeout=10000)
+        if menu is None:
+            menus = page.get_by_text(re.compile(r'^(筛选|排序)$'))
+            menu = _wait_visible(menus, timeout=4000)
+        if menu is None:
+            raise ValueError('页面没有“最新”排序选项或筛选入口，无法确认最新结果')
+        try:
+            menu.hover(timeout=4000)
+            option = _wait_visible(options, timeout=1500)
+        except Exception:
+            option = None
+        if option is None:
+            try:
+                menu.click(timeout=4000)
+                option = _wait_visible(options)
+            except Exception:
+                option = None
+    if option is None:
+        raise ValueError('打开筛选菜单后仍没有“最新”排序选项')
+    tags = page.locator('.tags').filter(has_text=re.compile(r'^\s*最新(?:发布|更新)?\s*$'))
+    tag = _visible_locator(tags)
+    if tag is not None:
+        option = tag
+    option.evaluate('el => el.click()')
+    selected = _is_selected(option)
+    if not selected:
+        page.wait_for_timeout(250)
+        try:
+            selected = _is_selected(option)
+        except Exception:
+            selected = False
+    if not selected:
+        raise ValueError('点击“最新”后未确认选中状态，暂停以避免错误建档')
     page.mouse.move(5,5)
     page.wait_for_timeout(2500)
-    if not _is_selected(option.first):
-        raise ValueError('点击“最新”后未确认选中状态，暂停以避免错误建档')
 
 def extract(page):
     cards = page.locator('section.note-item, .note-item, [data-testid="note-item"]')
@@ -133,7 +184,7 @@ def scan(page,q,cfg):
         try:
             latest(page)
         except Exception as exc:
-            raise ValueError('未能点击“最新”，请检查登录及筛选菜单') from exc
+            raise ValueError('未能选择“最新”：' + describe_error(exc)) from exc
     guard(page)
     return extract(page)
 
@@ -177,7 +228,8 @@ def main():
                     say(f"本轮完成，{cfg['minutes']} 分钟后继续。Ctrl+C 停止")
                     time.sleep(cfg['minutes']*60)
                 except Exception as err:
-                    reason = str(err) if isinstance(err,ValueError) else type(err).__name__
+                    reason = describe_error(err)
+                    say('监控暂停原因 | ' + reason)
                     notify(key,'BayRent 已暂停',reason+'，请查看电脑')
                     if page.is_closed():
                         break

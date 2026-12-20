@@ -3,6 +3,12 @@ from unittest.mock import patch
 from monitor import *
 
 class Local(unittest.TestCase):
+    def test_error_reason_keeps_details(self):
+        class Error(Exception):
+            pass
+        self.assertEqual(describe_error(Error('Page.goto: Timeout 45000ms exceeded.')),
+                         'Error: Page.goto: Timeout 45000ms exceeded.')
+
     def test_queue(self):
         db=sqlite3.connect(':memory:')
         init(db)
@@ -55,6 +61,21 @@ class Local(unittest.TestCase):
             latest(page)
             self.assertEqual(page.title(),'ok')
             self.assertEqual(extract(page),[('0123456789abcdef01234567','转租')])
+            page.set_content('''<span aria-selected="false" onclick="this.setAttribute('aria-selected','true')">最新发布</span>''')
+            latest(page)
+            page.set_content('''<button onmouseover="setTimeout(() => document.querySelector('span').hidden=false, 250)">筛选</button>
+            <span hidden aria-selected="false" onclick="this.setAttribute('aria-selected','true')">最新</span>''')
+            latest(page)
+            page.set_content('''<button onclick="document.querySelector('span').hidden=false">排序</button>
+            <span hidden aria-selected="false" onclick="this.setAttribute('aria-selected','true')">最新</span>''')
+            latest(page)
+            page.set_content('''<div class="filter" hidden onmouseover="if (event.target === this) document.querySelector('.tags').hidden=false"><span>筛选</span></div>
+            <div class="tags" hidden onclick="this.classList.add('active')"><span>最新</span></div>
+            <script>setTimeout(() => document.querySelector('.filter').hidden = false, 250)</script>''')
+            latest(page)
+            page.set_content('''<div class="filter" onmouseover="if (event.target === this) document.querySelector('.tags').hidden=false"><span>筛选</span></div>
+            <div class="tags" hidden onclick="this.classList.add('active')"><span>最新</span></div>''')
+            latest(page)
             page.set_content('''<button onmouseover="document.querySelector('span').hidden=false">筛选</button>
             <span hidden>最新</span>''')
             with self.assertRaises(ValueError):
