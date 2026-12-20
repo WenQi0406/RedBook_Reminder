@@ -1,7 +1,8 @@
-import json, os, re, sqlite3, time, logging, getpass
+import json, os, re, sqlite3, time, logging
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
+from urllib.error import HTTPError
 from datetime import datetime
 from playwright.sync_api import sync_playwright
 
@@ -24,6 +25,11 @@ def describe_error(err):
         return message
     return f'{type(err).__name__}: {message}'
 
+def mask_bark_key(key):
+    if len(key) <= 7:
+        return '*' * len(key) + f' ({len(key)} chars)'
+    return f'{key[:3]}...{key[-4:]} ({len(key)} chars)'
+
 def notify(key, title, body, url=''):
     say(f'{title} | {body} {url}')
     if os.name == 'nt':
@@ -40,6 +46,8 @@ def notify(key, title, body, url=''):
         with urlopen(req, timeout=10) as resp:
             if json.load(resp).get('code') == 200:
                 return True
+    except HTTPError as err:
+        say(f'Bark 请求失败 HTTP {err.code}，请检查 Device Key')
     except Exception as err:
         say('Bark 请求异常 ' + type(err).__name__)
     say('Bark 未确认送达，请查看本地记录')
@@ -200,11 +208,12 @@ def main():
     print('湾区转租监控 | 数据目录', DATA)
     print('启用 Bark 后会把标题、关键词和公开链接发给 api.day.app。直接回车只用本地提示音和日志。')
     while True:
-        key = getpass.getpass('Bark 设备 Key 或示例网址（输入不显示，不保存）: ').strip()
+        key = input('Bark Device Key 或示例网址（输入可见，仅本机使用，不保存）: ').strip()
         if not key:
             break
         if key.startswith('https://api.day.app/'):
             key = urlsplit(key).path.split('/')[1]
+        print(f'Bark Key 已输入：{mask_bark_key(key)}')
         if re.fullmatch(r'[\w-]{8,128}',key) and notify(key,'BayRent 测试','请确认手机收到这条消息'):
             if input('已收到？输入 y 确认，其他键重新设置: ').strip().lower() == 'y':
                 break

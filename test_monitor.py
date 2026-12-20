@@ -3,6 +3,10 @@ from unittest.mock import patch
 from monitor import *
 
 class Local(unittest.TestCase):
+    def test_mask_bark_key(self):
+        self.assertEqual(mask_bark_key('abcdefghijk'), 'abc...hijk (11 chars)')
+        self.assertEqual(mask_bark_key('12345678'), '123...5678 (8 chars)')
+
     def test_error_reason_keeps_details(self):
         class Error(Exception):
             pass

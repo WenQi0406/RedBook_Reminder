@@ -15,3 +15,6 @@
 
 - 增加 Windows 启动脚本、浏览器采集原型、SQLite 去重、电脑提示及可选 Bark 通道。
 - 增加离线测试、敏捷开发约定和本地交接文档。
+# 2026-12-20
+
+- 改进 Bark Device Key 输入体验：改为可见输入并显示脱敏摘要；区分 Bark Device Key 与 Apple APNs Device Token；Bark HTTP 错误显示状态码。

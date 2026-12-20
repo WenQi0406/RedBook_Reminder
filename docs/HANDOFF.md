@@ -72,3 +72,8 @@
 - 执行过的测试与结果：`python -m unittest -v test_monitor.py` 通过 5/5；真实持久化 session 最小验证确认“最新”选中并读取 20 条卡片；真实 `start.cmd` 端到端验证日志显示“读取 20 条”并进入“5 分钟后继续”。
 - 未验证项：Bark 手机通道、跨重启去重、真实新帖通知和连续三轮运行仍未验收。真实验证未发送 Bark，首次建档保持静默。
 - 下一步：进入 A2/A4/A6 的本地验收，先验证重启不重复和暂停后恢复；不要扩展到 V2.0。
+# 2026-12-20 Bark Key 输入确认体验
+
+- 修改：Bark Device Key 改为可见输入，回车后仍显示前 3 位、后 4 位和总字符数的脱敏摘要；提示明确不要把 Apple APNs Device Token 当作 Bark Key。
+- 测试：`python -m unittest -v test_monitor.py` 通过 6/6，`py_compile` 通过。
+- 未验证：尚未发送新的真实 Bark 测试通知。

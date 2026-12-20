@@ -37,3 +37,8 @@
 | 提醒太多 | 将明确不符、信息待核实、优先查看分组 | 统计有效提醒和误排，保留查看原帖入口 |
 
 先从真实反馈挑一项。AI 服务、图片识别、管理页面均可后置。使用外部模型前确认数据传输范围和成本。
+# 2026-12-20 Bark Key 输入确认体验
+
+- 已完成：输入 Bark Device Key 时可见回显，并在回车后显示脱敏摘要和字符数；同时区分 Bark Device Key 与 Apple APNs Device Token。
+- 已验证：`python -m unittest -v test_monitor.py` 通过 6/6，Python 编译检查通过。
+- 下一步：继续进行 A5 Bark 真机通知验收。
