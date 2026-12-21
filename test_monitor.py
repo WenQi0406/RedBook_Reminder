@@ -1,4 +1,6 @@
 import unittest
+import tempfile
+import logging
 from unittest.mock import patch
 from monitor import *
 
@@ -7,11 +9,215 @@ class Local(unittest.TestCase):
         self.assertEqual(mask_bark_key('abcdefghijk'), 'abc...hijk (11 chars)')
         self.assertEqual(mask_bark_key('12345678'), '123...5678 (8 chars)')
 
+    def test_region_selection_and_site_urls(self):
+        with patch('builtins.input', side_effect=['9', '2']):
+            region_key, region_name, base, profile_name = select_region()
+        self.assertEqual((region_key, region_name), ('overseas', '海外账号'))
+        self.assertEqual(base, 'https://www.rednote.com/zh')
+        self.assertEqual(profile_name, 'browser-overseas')
+
+        db = sqlite3.connect(':memory:')
+        init(db)
+        record(db, {'exclude': [], 'budget': 2000}, '海外', [('a', '海外转租')], base)
+        self.assertEqual(db.execute('SELECT url FROM notes').fetchone()[0],
+                         'https://www.rednote.com/zh/explore/a')
+        db.close()
+
+    def test_site_adapter_factory_keeps_region_specific_routes(self):
+        china = create_site_adapter('cn')
+        overseas = create_site_adapter('overseas')
+        self.assertIsInstance(china, ChinaSiteAdapter)
+        self.assertIsInstance(overseas, OverseasSiteAdapter)
+        self.assertEqual(china.search_url('湾区转租'),
+                         'https://www.xiaohongshu.com/search_result?keyword=%E6%B9%BE%E5%8C%BA%E8%BD%AC%E7%A7%9F&source=web_search_result_notes')
+        self.assertEqual(overseas.search_url('湾区转租'),
+                         'https://www.rednote.com/zh/search_result?keyword=%E6%B9%BE%E5%8C%BA%E8%BD%AC%E7%A7%9F&source=web_search_result_notes')
+        self.assertTrue(overseas.supports_latest)
+
+    def test_search_navigation_normalization_is_recovered(self):
+        class NavigationError(Exception):
+            pass
+
+        class Page:
+            def __init__(self):
+                self.url = ''
+                self.loaded = False
+
+            def goto(self, _url, **_):
+                self.url = 'https://www.xiaohongshu.com/search_result/?keyword=湾区转租'
+                raise NavigationError('interrupted by another navigation')
+
+            def wait_for_load_state(self, state, timeout=None):
+                self.loaded = state == 'domcontentloaded'
+
+        page = Page()
+        with patch('monitor.say') as announce:
+            navigate_to_search(
+                page,
+                'https://www.xiaohongshu.com/search_result?keyword=%E6%B9%BE%E5%8C%BA%E8%BD%AC%E7%A7%9F&source=web_search_result_notes'
+            )
+        self.assertTrue(page.loaded)
+        self.assertIn('搜索页 URL 已规范化', announce.call_args.args[0])
+        self.assertEqual(announce.call_args.args[1], logging.WARNING)
+
+    def test_search_navigation_does_not_hide_cross_site_redirect(self):
+        class Page:
+            url = 'https://www.rednote.com/zh/search_result/?keyword=湾区转租'
+
+            def goto(self, _url, **_):
+                raise RuntimeError('interrupted by another navigation')
+
+        with self.assertRaises(RuntimeError):
+            navigate_to_search(
+                Page(),
+                'https://www.xiaohongshu.com/search_result?keyword=%E6%B9%BE%E5%8C%BA%E8%BD%AC%E7%A7%9F'
+            )
+
+    def test_overseas_adapter_requires_real_latest_control(self):
+        class EmptyLocator:
+            @property
+            def first(self):
+                return self
+
+            def wait_for(self, **_):
+                raise TimeoutError()
+
+            count = lambda self: 0
+
+        class Page:
+            def locator(self, selector):
+                self.selector = selector
+                return EmptyLocator()
+
+            def get_by_text(self, _):
+                return EmptyLocator()
+
+        page = Page()
+        with self.assertRaisesRegex(ValueError, '页面没有“最新”排序选项或筛选入口'):
+            OverseasSiteAdapter().select_latest(page)
+        self.assertIn('[class*="sort"]', page.selector)
+
+    def test_facade_requires_explicit_opt_in_for_overseas_default_order(self):
+        class Locator:
+            def inner_text(self, timeout=None):
+                return '已登录'
+
+            def count(self):
+                return 0
+
+        class Page:
+            def __init__(self):
+                self.url = None
+
+            def goto(self, url, **kwargs):
+                self.url = url
+
+            def wait_for_timeout(self, _):
+                pass
+
+            def locator(self, _):
+                return Locator()
+
+        class Adapter(OverseasSiteAdapter):
+            supports_latest = False
+
+            def extract(self, _):
+                return [('a' * 24, '默认顺序帖子')]
+
+        page = Page()
+        with patch('monitor.say') as announce:
+            rows = MonitorFacade(Adapter()).scan(page, '湾区转租', {'latest_required': False})
+        self.assertEqual(rows, [('a' * 24, '默认顺序帖子')])
+        self.assertIn('/search_result?keyword=', page.url)
+        self.assertIn('latest_required=false', announce.call_args.args[0])
+
+    def test_overseas_default_order_requires_startup_confirmation(self):
+        cfg = {'latest_required': True, 'keywords': ['湾区转租']}
+        class UnsupportedAdapter(OverseasSiteAdapter):
+            supports_latest = False
+
+        with patch('builtins.input', return_value='y'):
+            accepted = prepare_config_for_adapter(UnsupportedAdapter(), cfg)
+        self.assertIsNot(accepted, cfg)
+        self.assertFalse(accepted['latest_required'])
+        self.assertTrue(cfg['latest_required'])
+
+        with patch('builtins.input', return_value='n'):
+            self.assertIsNone(prepare_config_for_adapter(UnsupportedAdapter(), cfg))
+
     def test_auto_retry_only_for_transient_errors(self):
         self.assertTrue(can_auto_retry(ValueError('未能选择“最新”：页面没有排序入口')))
         self.assertTrue(can_auto_retry(TimeoutError('页面加载超时')))
         self.assertFalse(can_auto_retry(ValueError('请检查登录或验证码')))
         self.assertFalse(can_auto_retry(ValueError('推送失败，待发送记录已保留')))
+
+    def test_error_log_keeps_latest_200_records(self):
+        with tempfile.TemporaryDirectory() as folder:
+            error_log = Path(folder) / 'log' / 'errors.log'
+            with patch('monitor.LOG_DIR', error_log.parent), patch('monitor.ERROR_LOG', error_log):
+                for index in range(205):
+                    append_error_record(f'error-{index}')
+                records = error_log.read_text(encoding='utf-8').splitlines()
+            self.assertEqual(len(records), 200)
+            self.assertIn('error-5', records[0])
+            self.assertIn('error-204', records[-1])
+
+    def test_activity_log_records_status(self):
+        with tempfile.TemporaryDirectory() as folder:
+            activity_log = Path(folder) / 'log' / 'activity.log'
+            try:
+                with patch('monitor.LOG_DIR', activity_log.parent), patch('monitor.ACTIVITY_LOG', activity_log):
+                    configure_logging()
+                    say('status-test')
+                    for handler in LOGGER.handlers:
+                        handler.flush()
+                    content = activity_log.read_text(encoding='utf-8')
+            finally:
+                for handler in list(LOGGER.handlers):
+                    LOGGER.removeHandler(handler)
+                    handler.close()
+            self.assertIn('status-test', content)
+
+    def test_activity_log_uses_appropriate_severity(self):
+        with tempfile.TemporaryDirectory() as folder:
+            activity_log = Path(folder) / 'log' / 'activity.log'
+            try:
+                with patch('monitor.LOG_DIR', activity_log.parent), patch('monitor.ACTIVITY_LOG', activity_log):
+                    configure_logging()
+                    say('normal-status')
+                    say('retry-status', logging.WARNING)
+                    log_error('error-status')
+                    for handler in LOGGER.handlers:
+                        handler.flush()
+                    lines = activity_log.read_text(encoding='utf-8').splitlines()
+            finally:
+                for handler in list(LOGGER.handlers):
+                    LOGGER.removeHandler(handler)
+                    handler.close()
+            self.assertTrue(any('INFO normal-status' in line for line in lines))
+            self.assertTrue(any('WARNING retry-status' in line for line in lines))
+            self.assertTrue(any('ERROR error-status' in line for line in lines))
+
+    def test_log_error_writes_activity_and_error_logs(self):
+        with tempfile.TemporaryDirectory() as folder:
+            activity_log = Path(folder) / 'log' / 'activity.log'
+            error_log = Path(folder) / 'log' / 'errors.log'
+            try:
+                with patch('monitor.LOG_DIR', activity_log.parent), \
+                     patch('monitor.ACTIVITY_LOG', activity_log), \
+                     patch('monitor.ERROR_LOG', error_log):
+                    configure_logging()
+                    log_error('integration-error')
+                    for handler in LOGGER.handlers:
+                        handler.flush()
+                    activity = activity_log.read_text(encoding='utf-8')
+                    errors = error_log.read_text(encoding='utf-8')
+            finally:
+                for handler in list(LOGGER.handlers):
+                    LOGGER.removeHandler(handler)
+                    handler.close()
+            self.assertIn('integration-error', activity)
+            self.assertIn('integration-error', errors)
 
     def test_error_reason_keeps_details(self):
         class Error(Exception):
@@ -37,6 +243,19 @@ class Local(unittest.TestCase):
         self.assertEqual(list(db.execute('SELECT status FROM notes ORDER BY id')),[('baseline',),('excluded',),('sent',)])
         db.close()
 
+    def test_id_dedup_across_accounts(self):
+        db = sqlite3.connect(':memory:')
+        init(db)
+        cfg = {'exclude': [], 'budget': 2000}
+        record(db, cfg, '湾区', [('same-id', '中国标题')], 'https://www.xiaohongshu.com')
+        record(db, cfg, '海外', [('same-id', '海外标题')], 'https://www.rednote.com/zh')
+        notes = db.execute('SELECT id, url FROM notes').fetchall()
+        self.assertEqual(notes, [('same-id', 'https://www.xiaohongshu.com/explore/same-id')])
+        record(db, cfg, '海外', [('different-id', '同标题但不同帖子')], 'https://www.rednote.com/zh')
+        self.assertEqual(db.execute('SELECT COUNT(*) FROM notes').fetchone()[0], 2)
+        self.assertEqual(db.execute('SELECT COUNT(*) FROM sources').fetchone()[0], 2)
+        db.close()
+
     def test_cards(self):
         from unittest.mock import MagicMock
         page=MagicMock()
@@ -51,6 +270,19 @@ class Local(unittest.TestCase):
         page.locator.return_value.evaluate_all.return_value=[]
         with self.assertRaises(ValueError):
             extract(page)
+
+    def test_overseas_cards_accept_locale_prefixed_search_result(self):
+        from unittest.mock import MagicMock
+        page = MagicMock()
+        ident = 'b' * 24
+        page.locator.return_value.evaluate_all.return_value = [[
+            f'https://www.rednote.com/zh/search_result/{ident}?xsec_token=public',
+            '海外转租'
+        ]]
+        self.assertEqual(
+            extract(page, 'https://www.rednote.com/zh'),
+            [(ident, '海外转租')]
+        )
 
     def test_missing_cards_is_visible(self):
         from unittest.mock import MagicMock
@@ -72,6 +304,8 @@ class Local(unittest.TestCase):
             self.assertEqual(page.title(),'ok')
             self.assertEqual(extract(page),[('0123456789abcdef01234567','转租')])
             page.set_content('''<span aria-selected="false" onclick="this.setAttribute('aria-selected','true')">最新发布</span>''')
+            latest(page)
+            page.set_content('''<button aria-pressed="false" onclick="this.setAttribute('aria-pressed','true')">最新</button>''')
             latest(page)
             page.set_content('''<button onmouseover="setTimeout(() => document.querySelector('span').hidden=false, 250)">筛选</button>
             <span hidden aria-selected="false" onclick="this.setAttribute('aria-selected','true')">最新</span>''')
