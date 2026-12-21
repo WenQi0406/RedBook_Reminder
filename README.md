@@ -1,28 +1,137 @@
 # BayRent
 
-Windows 上运行的小红书湾区转租提醒工具。
+BayRent is a Windows desktop utility that monitors Xiaohongshu/RedNote rental posts for personal use. It periodically searches with a configured keyword, records previously seen posts, and notifies the user when new posts are found. It does not contact landlords, submit rental applications, or replace human judgment.
 
-BayRent 会定期用一个关键词检查小红书搜索结果，记录已经见过的帖子，并在发现新帖子时显示标题、搜索词和原帖链接。它适合个人使用，不会自动联系房东、申请租房或代替人工判断帖子内容。
+> Status: V1.0 MVP pre-release. The China account flow has passed single-keyword real-page verification. The Overseas flow uses an independent adapter, and its logged-in RedNote filter supports “Latest”.
 
-> 当前状态：V1.0 MVP 预发布。中国账号单关键词真实页面验收已通过；海外账号已接入独立适配器，登录后的 rednote 筛选面板包含“排序依据 → 最新”。
+## Features
+
+- Single-keyword monitoring, with `湾区转租` as the default example.
+- Startup account-region selection:
+  - China: `https://www.xiaohongshu.com`
+  - Overseas: `https://www.rednote.com/zh`
+- Region-specific adapters for search URLs, “Latest” sorting, card extraction, and public note links.
+- Silent baseline creation on the first round; later rounds notify only newly discovered posts.
+- SQLite deduplication by note ID, preserved across restarts and shared by both account regions.
+- Windows desktop notification and optional Bark mobile notification.
+- Visible pause reasons and local activity/error logs for login failures, access limits, network errors, and page-structure changes.
+- Same-site search URL normalization is handled as a recoverable navigation event; cross-site redirects remain errors.
+
+## Requirements
+
+- Windows 10/11
+- Python 3.10 or newer; Python 3.12 is recommended
+- Network access to Xiaohongshu or RedNote
+- Optional: access to the Bark service for mobile notifications
+
+## Quick start
+
+1. Download or clone the repository and open a terminal in the project directory.
+2. Double-click `start.cmd`.
+3. The script creates `.venv`, installs Playwright and Chromium, then starts the monitor.
+4. Select the account region: `1` for China or `2` for Overseas.
+5. Enter a Bark Device Key only if mobile notifications are needed; press Enter to use local notifications only.
+6. Log in to the selected account in the browser and return to the terminal to press Enter.
+7. Confirm that “Latest” is selected and that the displayed titles are correct. Press `Ctrl+C` to stop.
+
+Run offline tests with:
+
+```powershell
+test.cmd
+```
+
+Or:
+
+```powershell
+.venv\Scripts\python.exe -m unittest -v test_monitor.py
+```
+
+## Configuration
+
+Edit `config.json` and restart the monitor:
+
+| Field | Description |
+| --- | --- |
+| `keywords` | Search keywords. Use one keyword for the V1.0 acceptance flow. |
+| `minutes` | Delay between completed rounds; must be at least 1. |
+| `exclude` | Titles containing these terms are excluded. |
+| `budget` | Used only to annotate dollar prices found in titles; it is not a hard filter. |
+| `latest_required` | Defaults to `true`; the monitor must confirm “Latest” before reading results. |
+
+## Account regions and sessions
+
+China and Overseas use separate persistent browser profiles:
+
+- China: `%LOCALAPPDATA%\BayRent\browser`
+- Overseas: `%LOCALAPPDATA%\BayRent\browser-overseas`
+
+Both regions share `%LOCALAPPDATA%\BayRent\history.db` and deduplicate by note ID, so switching accounts does not create duplicate reminders for the same post.
+
+The implementation uses the `MonitorFacade` facade with `ChinaSiteAdapter` and `OverseasSiteAdapter`. The adapters share database and notification behavior while keeping site-specific page selectors separate.
+
+## Notifications and privacy
+
+Desktop notification is enabled by default. The first round for a keyword creates a silent baseline so historical posts are not reported as new.
+
+Bark input accepts a Device Key or a complete push URL. It is not an Apple APNs Device Token. The key is entered only at runtime and is not written to configuration, logs, or Git. The program sends a test notification before continuing.
+
+## Recovery and logging
+
+Temporary page-load, missing-control, and timeout errors use 30/60/120-second backoff retries, up to three attempts. Login failures, verification pages, access restrictions, and push failures pause for manual handling instead of bypassing site controls.
+
+Logs are stored in the project directory:
+
+- `log/activity.log`: runtime records with `INFO`, `WARNING`, and `ERROR` levels.
+- `log/errors.log`: the latest 200 error records.
+
+The domestic site may normalize `/search_result` to `/search_result/`. A same-host, same-keyword normalization is logged as a warning and allowed to continue. A redirect to another site remains an error.
+
+## Local data
+
+Local data is stored under `%LOCALAPPDATA%\BayRent`:
+
+- `history.db`: sources, notes, and notification states
+- `browser` / `browser-overseas`: persistent login sessions
+- Project-local `log`: activity and error logs
+
+Do not share browser profiles, cookies, databases, logs, credentials, or Bark keys. The repository `.gitignore` excludes local runtime data.
+
+## Known limitations and project status
+
+- Monitoring stops when the computer sleeps, the process exits, or the site is unavailable.
+- Only cards already loaded on the page are read.
+- Login, verification, and access restrictions require user action; the program does not bypass them.
+- Real Bark delivery failure recovery, three-round continuous operation, and every A2/A3/A5 acceptance item remain tracked in the acceptance checklist.
+- AI analysis, dashboards, cloud deployment, and multi-platform notifications are intentionally out of scope for V1.0.
+
+See the [acceptance checklist](docs/ACCEPTANCE.md), [handoff notes](docs/HANDOFF.md), [technical documentation](docs/TECHNICAL.md), and [BACKLOG](BACKLOG.md) for the current development status.
+
+This project is for personal use. Follow Xiaohongshu/RedNote access rules and account terms.
+
+---
+
+# BayRent 中文说明
+
+BayRent 是一个运行在 Windows 上的个人小红书湾区转租提醒工具。程序会按配置的关键词定期搜索小红书/RedNote，记录已经见过的帖子，并在发现新帖子时提醒用户。它不会自动联系房东、申请租房，也不替代人工判断。
+
+> 当前状态：V1.0 MVP 预发布。中国账号单关键词真实页面验收已通过；海外账号使用独立适配器，登录后的 RedNote 筛选面板支持“最新”。
 
 ## 功能
 
-- 单关键词搜索，默认使用“湾区转租”。
-- 启动时选择中国账号或海外账号，分别使用小红书和 rednote 入口及独立登录 session。
-- 使用区域适配器处理搜索页差异：中国版和海外版都选择并确认“最新”排序；海外版通过“筛选 → 排序依据 → 最新”路径处理。无法确认排序时暂停，不会错误建档。
-- 首次看到某个关键词时静默建档，后续只提醒新发现的帖子。
-- SQLite 按笔记 ID 去重，重启后保留历史。
-- 桌面提示音和终端输出；Bark 手机提醒可选。
-- 登录失效、访问限制、网络错误和页面结构变化会显示具体暂停原因，并写入本地日志。
-- 国内搜索页 URL 规范化导致的同站点导航中断会自动等待恢复；跨站点跳转仍会暂停，避免误采集。
-- 推送链接只使用公开的帖子路径，不转发查询参数。
+- 单关键词监控，默认示例关键词为 `湾区转租`。
+- 启动时选择账号区域：中国账号使用 `xiaohongshu.com`，海外账号使用 `rednote.com/zh`。
+- 通过区域适配器分别处理入口 URL、最新排序、卡片抽取和公开帖子链接。
+- 第一轮静默建档，之后只提醒新发现的帖子。
+- SQLite 按帖子 ID 去重，重启后保留历史；中国和海外账号共用数据库。
+- Windows 桌面提示音和可选 Bark 手机提醒。
+- 登录失败、访问限制、网络错误和页面结构变化都会显示暂停原因并写入本地日志。
+- 国内搜索页同站点 URL 规范化会自动恢复；跨站点跳转仍会暂停，避免误采集。
 
 ## 运行环境
 
 - Windows 10/11
 - Python 3.10 或更高版本，建议 Python 3.12
-- 可以访问小红书或 rednote；首次使用所选区域需要在浏览器中完成登录
+- 可以访问小红书或 RedNote
 - 如启用 Bark，需要可访问 Bark 服务
 
 ## 快速开始
@@ -30,10 +139,10 @@ BayRent 会定期用一个关键词检查小红书搜索结果，记录已经见
 1. 下载或克隆项目，并在项目目录打开终端。
 2. 双击 `start.cmd`。
 3. 脚本会创建 `.venv`、安装 Playwright 和 Chromium，然后启动监控程序。
-4. 选择账号区域：`1` 中国账号（`xiaohongshu.com`）或 `2` 海外账号（`rednote.com/zh`）。
-5. 首次运行时，按提示选择是否启用 Bark；不使用手机提醒时直接回车。
-6. 在弹出的浏览器中登录所选区域的账号，回到终端按回车。
-7. 确认所选区域页面中的“最新”排序和读到的标题后继续。按 `Ctrl+C` 停止。国内版 URL 规范化属于正常兼容流程，会在日志中记录为 `WARNING` 并继续。
+4. 选择账号区域：`1` 中国账号，或 `2` 海外账号。
+5. 需要手机提醒时输入 Bark Device Key；不使用手机提醒时直接回车。
+6. 在弹出的浏览器中登录所选区域账号，回到终端按回车。
+7. 确认“最新”已选中且标题读取正确。按 `Ctrl+C` 停止。
 
 运行离线测试：
 
@@ -53,82 +162,48 @@ test.cmd
 
 | 配置项 | 说明 |
 | --- | --- |
-| `keywords` | 搜索关键词列表。首次验收建议只保留一个关键词。 |
+| `keywords` | 搜索关键词列表；V1.0 验收建议只保留一个关键词。 |
 | `minutes` | 每轮完成后的等待分钟数，必须大于等于 1。 |
-| `exclude` | 标题包含这些词的帖子会被排除。设为 `[]` 可关闭。 |
+| `exclude` | 标题包含这些词的帖子会被排除。 |
 | `budget` | 仅用于提示标题中的美元价格是否超过预算，不是硬过滤条件。 |
-| `latest_required` | 默认为 `true`。中国版和海外 rednote 都会验证“最新”排序；无法确认时暂停。设为 `false` 才允许使用站点默认顺序。 |
+| `latest_required` | 默认为 `true`，必须确认“最新”后才读取结果。 |
 
-默认配置：
+## 账号区域与 session
 
-```json
-{
-  "keywords": ["湾区转租"],
-  "minutes": 5,
-  "budget": 2000,
-  "exclude": ["求租", "求房", "找室友", "招室友"],
-  "latest_required": true
-}
-```
+中国和海外账号使用独立的持久化浏览器目录：
 
-## 账号区域
+- 中国账号：`%LOCALAPPDATA%\BayRent\browser`
+- 海外账号：`%LOCALAPPDATA%\BayRent\browser-overseas`
 
-程序启动时必须选择账号区域：
+两个区域共用 `%LOCALAPPDATA%\BayRent\history.db`，并按帖子 ID 查重，因此切换账号不会因为同一帖子被不同账号看到而重复提醒。
 
-- `1` 中国账号：`https://www.xiaohongshu.com`
-- `2` 海外账号：`https://www.rednote.com/zh`
+程序内部通过 `MonitorFacade` 门面调用 `ChinaSiteAdapter` 和 `OverseasSiteAdapter`。数据库和通知规则共用，页面选择器按站点分别维护。
 
-两个区域使用独立的浏览器登录目录。中国账号继续使用 `%LOCALAPPDATA%\BayRent\browser`；海外账号使用 `%LOCALAPPDATA%\BayRent\browser-overseas`。两个账号共用 `history.db`，按帖子 ID 查重，避免同一帖子跨账号重复提醒。
+## 通知与隐私
 
-程序内部通过 `MonitorFacade` 门面调用区域适配器：`ChinaSiteAdapter` 负责小红书页面的“最新”交互，`OverseasSiteAdapter` 负责 rednote 页面。两者共用数据库和去重规则，但不强行共用页面选择器。
+桌面提示默认启用。每个关键词第一轮只建立静默基线，避免把历史帖子误报为新帖子。
 
-海外 rednote 的“最新”位于筛选面板的“排序依据”区域，程序会等待并验证该选项。未登录或页面遮罩出现时无法确认，程序会暂停而不会把默认顺序冒充“最新”。
+Bark 输入使用 Device Key 或完整推送网址，不是 Apple APNs Device Token。Key 只在本机运行时输入，不写入配置文件、日志或 Git。程序会先发送测试通知，确认后再继续。
 
-## 通知方式
+## 自动恢复与日志
 
-桌面提示默认启用。每个新关键词的第一轮只建档，不发送提醒，这是为了避免把历史帖子误报成新帖子。
+页面加载、筛选入口缺失和超时等普通错误按 30/60/120 秒退避重试，最多 3 次。登录失效、验证码、访问限制和推送失败需要人工处理，不通过高频重试绕过站点限制。
 
-手机提醒使用 Bark。请输入 Bark 的 Device Key 或完整推送网址，不是 Apple 的 APNs Device Token。Key 只在本机运行时输入，不写入配置文件、日志或 Git 仓库。发送前程序会先发一条测试通知，只有确认手机收到后才继续运行。
+日志保存在项目目录：
 
-输入 Bark Key 时终端会直接显示输入内容，便于确认是否粘贴正确；回车后还会显示脱敏摘要（前 3 位、后 4 位和总字符数），随后发送测试通知，收到后输入 `y` 确认。请勿在公共场所输入或分享 Key。
+- `log/activity.log`：运行状态，使用 `INFO`、`WARNING`、`ERROR` 等级；
+- `log/errors.log`：错误记录，仅保留最近 200 条。
 
-## 自动恢复
+国内站点可能把 `/search_result` 规范化为 `/search_result/`。同站点、同关键词的规范化会记录为警告并继续；跳转到其他站点仍按错误处理。
 
-页面加载、筛选入口暂时缺失、超时等普通错误会在终端记录原因，并按 30 秒、60 秒、120 秒退避自动重试，最多 3 次；重试期间不会建立新一轮记录。登录失效、验证码、访问限制、推送失败等需要人工处理的情况仍会暂停并等待回车，避免绕过站点限制或重复发送通知。
-
-国内搜索页可能会自动把 `/search_result` 规范化为 `/search_result/`。程序会在同站点、同关键词的导航被打断时等待规范化后的页面继续加载；如果实际跳到另一站点，仍会按错误暂停。
-
-## 数据与隐私
-
-本地数据默认保存在：
-
-```text
-%LOCALAPPDATA%\BayRent
-```
-
-运行日志保存在项目目录下的 `log` 文件夹中。
-
-其中包括：
-
-- `history.db`：帖子、关键词和发送状态
-- `log/activity.log`：运行状态、每轮结果和自动重试记录；`INFO` 表示正常流程，`WARNING` 表示自动重试或可恢复异常，`ERROR` 表示暂停、浏览器关闭或推送失败
-- `log/errors.log`：错误记录，仅保留最近 200 条
-- `browser`：浏览器登录状态
-- `browser-overseas`：海外账号浏览器登录状态
-
-这些数据只保存在本机，请勿分享。项目的 `.gitignore` 已排除虚拟环境、浏览器数据、日志、数据库和密钥文件。
-
-## 已知限制
+## 已知限制与项目状态
 
 - 电脑休眠、程序退出或网页不可访问时不会继续监控。
 - 当前只读取已经加载到页面中的帖子卡片。
-- 如果小红书要求登录、验证或限制访问，程序会暂停；不要绕过验证或高频重试。
-- 真实页面的排序、帖子链接和手机通知仍需要在用户自己的账号与设备上验收。
-- 海外 rednote 页面已接入入口、独立 session 和区域适配器；真实页面已确认“排序依据 → 最新”，并已读取 15 条卡片、生成可打开的 `/zh/explore/<ID>` 链接。Bark 海外通道仍需单独验收。
-- 暂不包含 AI 内容分析、管理面板、云端部署和多平台通知。
+- 登录、验证和访问限制需要用户处理，程序不会绕过。
+- Bark 发送失败恢复、连续三轮运行以及 A2/A3/A5 的全部验收项仍以验收清单为准。
+- AI 内容分析、管理面板、云端部署和多平台通知暂不属于 V1.0 范围。
 
-## 项目状态
+请查看[验收清单](docs/ACCEPTANCE.md)、[交接记录](docs/HANDOFF.md)、[技术文档](docs/TECHNICAL.md)和 [BACKLOG](BACKLOG.md) 了解当前状态。
 
-当前发布依据和未完成项见 [验收清单](docs/ACCEPTANCE.md)，开发交接记录见 [docs/HANDOFF.md](docs/HANDOFF.md)，技术实现见 [docs/TECHNICAL.md](docs/TECHNICAL.md)，任务顺序见 [BACKLOG.md](BACKLOG.md)。
-
-项目仅供个人使用。请遵守小红书的访问规则和账号使用条款。
+项目仅供个人使用，请遵守小红书/RedNote 的访问规则和账号使用条款。

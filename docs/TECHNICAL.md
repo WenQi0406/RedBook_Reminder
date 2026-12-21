@@ -1,81 +1,67 @@
-# BayRent 技术文档
+# BayRent Technical Documentation
 
-本文档描述 V1.0 MVP 当前实现，面向需要维护、调试或继续迭代项目的开发者。项目目标是：在 Windows 本机使用一个关键词定期读取小红书搜索结果，按帖子 ID 去重，并通过桌面提示或可选 Bark 通知新帖子。
+This document describes the current V1.0 MVP implementation for maintainers, reviewers, and future contributors. BayRent runs on Windows, searches Xiaohongshu/RedNote with configured keywords, deduplicates posts by note ID, and sends desktop or optional Bark notifications for new posts.
 
-## 1. 范围与边界
+> Primary language: English. A Chinese reference follows the English documentation.
 
-当前版本只做单关键词监控、最新排序、静默建档、跨重启去重、可打开的帖子链接和失败可见性。程序不自动联系房东，不绕过登录、验证或访问限制，也不包含 AI 分析、云端部署、管理面板或多平台通知。
+## 1. Scope and boundaries
 
-真实登录、验证码、Bark Device Key 和设备确认都由用户在本机完成。浏览器 session、数据库和日志只保存在本机，不应提交到 Git 或分享给他人。
+The current release focuses on single-keyword monitoring, verified “Latest” sorting, silent baseline creation, cross-restart deduplication, openable post links, and visible failures. It does not contact landlords, bypass login or verification, or include AI analysis, cloud deployment, an administration dashboard, or multi-platform notifications.
 
-## 2. 运行结构
+The user completes login, verification, Bark Device Key entry, and device confirmation locally. Browser sessions, the database, and logs stay on the local machine and must not be committed or shared.
+
+## 2. Runtime architecture
 
 ```text
 start.cmd
   └─ monitor.py: main()
-       ├─ select_region()                  选择中国/海外账号
-       ├─ create_site_adapter()            创建区域适配器
-       ├─ launch_persistent_context()      复用对应浏览器 session
-       └─ 轮询
+       ├─ select_region()                  choose China/Overseas
+       ├─ create_site_adapter()            create the region adapter
+       ├─ launch_persistent_context()      reuse the selected session
+       └─ polling loop
             ├─ MonitorFacade.scan()
-            │    ├─ navigate_to_search()   打开并等待搜索页
-            │    ├─ guard()                检查登录/验证/访问限制
+            │    ├─ navigate_to_search()   open and await search page
+            │    ├─ guard()                detect login/access barriers
             │    ├─ adapter.select_latest()
-            │    └─ adapter.extract()      提取帖子 ID、标题
-            ├─ record()                    SQLite 建档与去重
-            └─ deliver() / notify()        桌面提示与可选 Bark
+            │    └─ adapter.extract()      extract note IDs and titles
+            ├─ record()                    SQLite history and deduplication
+            └─ deliver() / notify()        desktop and optional Bark
 ```
 
-源码入口是项目根目录的 `monitor.py`，测试在 `test_monitor.py`。`start.cmd` 负责切换到项目目录、创建虚拟环境、安装依赖和 Chromium，然后启动 Python 程序。
+The application entry point is `monitor.py`; tests are in `test_monitor.py`. `start.cmd` changes to the project directory, creates the virtual environment, installs dependencies and Chromium, and launches Python.
 
-## 3. 区域适配器
+## 3. Region adapters
 
-`MonitorFacade` 是主流程使用的门面。主流程不直接判断页面是中国版还是海外版，站点差异由适配器处理。
+`MonitorFacade` is the facade used by the main flow. Site-specific page logic is kept in the region adapters.
 
-| 区域 | 适配器 | 入口 | 浏览器 session |
+| Region | Adapter | Entry point | Browser session |
 | --- | --- | --- | --- |
-| 中国账号 | `ChinaSiteAdapter` | `https://www.xiaohongshu.com` | `%LOCALAPPDATA%\\BayRent\\browser` |
-| 海外账号 | `OverseasSiteAdapter` | `https://www.rednote.com/zh` | `%LOCALAPPDATA%\\BayRent\\browser-overseas` |
+| China | `ChinaSiteAdapter` | `https://www.xiaohongshu.com` | `%LOCALAPPDATA%\\BayRent\\browser` |
+| Overseas | `OverseasSiteAdapter` | `https://www.rednote.com/zh` | `%LOCALAPPDATA%\\BayRent\\browser-overseas` |
 
-两个区域共用 `%LOCALAPPDATA%\\BayRent\\history.db`，不共用浏览器登录状态。帖子通过 ID 去重，因此同一个帖子被不同区域账号看到时不会重复建档或重复提醒。
+Both regions share `%LOCALAPPDATA%\\BayRent\\history.db`, but use separate browser login profiles. Note IDs are global in the shared database, so the same post seen by different account regions is not inserted or notified twice.
 
-### 3.1 搜索与最新排序
+### 3.1 Search and “Latest” flow
 
-1. 适配器生成搜索 URL。
-2. `navigate_to_search()` 等待页面加载。
-3. `guard()` 检查登录提示、验证码和访问限制。
-4. `select_latest()` 选择并确认“最新”选项已选中。
-5. `extract()` 从已经加载的卡片中读取帖子 ID 和标题。
+1. The adapter builds a region-specific search URL.
+2. `navigate_to_search()` waits for the search page.
+3. `guard()` checks for login prompts, verification, and access restrictions.
+4. `select_latest()` clicks “Latest” and verifies its selected state.
+5. `extract()` reads note IDs and titles from loaded cards.
 
-中国版和海外版的排序入口可能不同，但都必须在点击后确认选中状态。无法确认时不会把默认顺序当作最新结果，也不会建立本轮记录。
+China and Overseas may expose different sorting controls, but both flows require a confirmed selected state. If the state cannot be confirmed, the monitor does not treat the default order as “Latest” and does not create the current round’s records.
 
-### 3.2 国内搜索 URL 规范化容错
+### 3.2 Domestic search URL normalization
 
-国内页面可能把：
+The China site may normalize `/search_result?keyword=...` to `/search_result/?keyword=...`. That can trigger a second navigation, causing Playwright to report the first `goto` as “interrupted by another navigation”.
 
-```text
-/search_result?keyword=湾区转租
-```
+`navigate_to_search()` recovers only when the actual and target URLs use the same host, the path differs only by a trailing slash, and the `keyword` query parameter is identical. The recovery is logged at `WARNING` and waits for `domcontentloaded`. A redirect to RedNote, a login/verification page, or any other mismatched URL remains an error.
 
-规范化为：
+## 4. Data model and deduplication
 
-```text
-/search_result/?keyword=湾区转租
-```
+Data directory: `%LOCALAPPDATA%\\BayRent`.
 
-浏览器会因此触发第二次导航，Playwright 可能把第一次 `goto` 报告为“interrupted by another navigation”。`navigate_to_search()` 只在以下条件同时满足时恢复：
-
-- 实际 URL 与目标 URL 是同一 host；
-- 路径仅存在尾斜杠差异；
-- `keyword` 参数相同。
-
-恢复时写入 `WARNING`，等待 `domcontentloaded` 后继续。若实际跳转到 `rednote.com`、登录验证页或其他不匹配 URL，则保留异常并进入原有暂停/重试流程。
-
-## 4. 数据模型与去重
-
-数据目录：`%LOCALAPPDATA%\\BayRent`。
-
-SQLite 启动时创建以下表：
+SQLite creates these tables at startup:
 
 ```sql
 CREATE TABLE sources(
@@ -92,20 +78,20 @@ CREATE TABLE notes(
 );
 ```
 
-`record()` 的关键规则：
+`record()` follows these rules:
 
-- `notes.id` 是主键，帖子 ID 冲突时不重复插入；
-- 关键词第一次出现时，符合条件的帖子标为 `baseline`，静默建档；
-- 标题命中 `exclude` 时标为 `excluded`；
-- 后续新帖子标为 `pending`，由 `deliver()` 发送；
-- 通知成功后更新为 `sent`；
-- 监控重启后继续使用同一个数据库，因此不会重复提醒已经发送的帖子。
+- `notes.id` is the primary key, so a known post is not inserted again;
+- the first round for a keyword marks eligible posts as `baseline` and stays silent;
+- titles matching `exclude` are marked `excluded`;
+- later new posts are marked `pending` for `deliver()`;
+- successful notifications update the state to `sent`;
+- the same database is reused after restart, preventing repeated notifications.
 
-旧的海外历史库如存在，会在启动时合并到共享 `history.db`，仍按帖子 ID 合并。
+If a legacy Overseas history database exists, it is merged into the shared `history.db` by note ID during startup.
 
-## 5. 登录与浏览器生命周期
+## 5. Login and browser lifecycle
 
-程序使用 Playwright 的 persistent context：
+The program uses a Playwright persistent context:
 
 ```python
 pw.chromium.launch_persistent_context(
@@ -114,103 +100,141 @@ pw.chromium.launch_persistent_context(
 )
 ```
 
-浏览器目录只保存登录 session，不写入仓库。启动后程序打开所选区域的入口，用户在浏览器中完成登录后回终端按回车。后续启动会复用该区域目录中的 session；如果站点要求重新登录、验证码或限制访问，程序会显示原因并暂停。
+The browser profile stores the selected account session and is outside the repository. At startup, the program opens the selected region entry point. The user completes login in the browser and presses Enter in the terminal. Later runs reuse that region’s session; if the site requests login, verification, or blocks access, the program reports the reason and pauses.
 
-不要复制、提交或通过聊天发送浏览器目录、Cookie、验证码或登录凭据。
+Never copy, commit, or send browser profiles, cookies, verification codes, or credentials.
 
-## 6. 通知与隐私
+## 6. Notifications and privacy
 
-### 桌面通知
+Desktop notification uses Windows `winsound.MessageBeep()` and terminal output. The monitor can run locally without a Bark key.
 
-默认使用 Windows `winsound.MessageBeep()` 和终端输出。无 Bark Key 时，程序仍然可以完成本地监控和日志记录。
+The user may enter a Bark Device Key or a complete push URL. The key stays in the current process only: it is not written to configuration or logs and is not committed to Git. A test notification is sent before normal monitoring continues. Post notifications contain the public post URL without search-process query parameters.
 
-### Bark 通知
+## 7. Logging and recovery
 
-用户可以输入 Bark Device Key 或完整推送网址。Key 只存在当前进程内：
+Logs are stored in the project-local `log` directory:
 
-- 不写入 `config.json`；
-- 不写入 `activity.log` 或 `errors.log`；
-- 不提交 Git；
-- 启动时先发送测试通知，用户确认收到后才继续。
+- `log/activity.log`: all runtime status records;
+- `log/errors.log`: errors, limited to the latest 200 records.
 
-帖子通知只发送公开帖子链接，不带搜索过程中的查询参数。
-
-## 7. 日志与错误恢复
-
-日志目录是项目根目录下的 `log`：
-
-- `log/activity.log`：所有运行状态；
-- `log/errors.log`：错误记录，保留最近 200 条。
-
-日志等级约定：
-
-| 等级 | 用途 |
+| Level | Use |
 | --- | --- |
-| `INFO` | 启动、正常检查、排序确认、读取结果、轮询完成 |
-| `WARNING` | 自动退避重试、页面诊断、国内 URL 规范化恢复 |
-| `ERROR` | 监控暂停、浏览器关闭、登录/验证失败、Bark 发送失败 |
+| `INFO` | startup, normal checks, confirmed sorting, read counts, completed rounds |
+| `WARNING` | automatic backoff retries, page diagnostics, domestic URL normalization recovery |
+| `ERROR` | monitor pauses, closed browser, login/verification failures, Bark failures |
 
-普通临时错误最多按 30 秒、60 秒、120 秒退避重试。登录失效、验证码、访问限制、推送失败等需要人工处理的情况不会被高频自动绕过。每次失败都不会建立本轮记录，避免错误页面污染去重历史。
+Temporary errors use 30/60/120-second backoff, up to three attempts. Login failures, verification, access restrictions, and push failures require manual handling and are not bypassed with high-frequency retries. A failed round does not create history records, preventing an error page from polluting the deduplication baseline.
 
-## 8. 配置
+## 8. Configuration
 
-项目根目录 `config.json` 控制运行参数：
+Runtime parameters are stored in the project-root `config.json`:
 
-| 字段 | 作用 |
+| Field | Purpose |
 | --- | --- |
-| `keywords` | 搜索关键词列表；V1.0 建议只使用一个关键词 |
-| `minutes` | 轮询间隔，必须大于等于 1 |
-| `budget` | 从标题中的美元价格生成提示，不是硬过滤 |
-| `exclude` | 标题包含这些词时标记为排除 |
-| `latest_required` | 是否强制确认最新排序，默认 `true` |
+| `keywords` | Search keyword list; one keyword is recommended for V1.0 |
+| `minutes` | Interval between rounds; must be at least 1 |
+| `budget` | Adds annotations for dollar prices in titles; not a hard filter |
+| `exclude` | Marks titles containing these terms as excluded |
+| `latest_required` | Requires verified “Latest” sorting; defaults to `true` |
 
-修改配置后需要重新启动 `start.cmd`。不要把 Bark Key、Cookie 或浏览器数据写入配置文件。
+Restart `start.cmd` after changing the configuration. Never put Bark keys, cookies, or browser data in the configuration file.
 
-## 9. 测试与验收
+## 9. Testing and acceptance
 
-运行全部测试：
+Run the full test suite:
 
 ```powershell
 .venv\\Scripts\\python.exe -m unittest -v test_monitor.py
 ```
 
-或者运行：
+Or run `test.cmd`.
 
-```powershell
-test.cmd
-```
+The current suite covers region URLs and adapter creation, Overseas locale-prefixed links, “Latest” selected-state checks, transparent-node filtering, cross-keyword/account ID deduplication, silent baselines, pending delivery, Bark failure handling, log severity, the 200-record error-log limit, domestic URL normalization recovery, cross-site redirect protection, and synthetic HTML browser interactions.
 
-当前测试覆盖：
+The release source of truth is [docs/ACCEPTANCE.md](ACCEPTANCE.md). Passing simulated tests does not mean Bark device delivery, three continuous rounds, or every real-new-post acceptance item has passed.
 
-- 中国/海外区域 URL 与适配器工厂；
-- 海外 `/zh/search_result/<ID>` 帖子路径；
-- “最新”选中状态和透明节点过滤；
-- 同一帖子跨关键词/跨账号按 ID 去重；
-- 首轮静默、待发送队列和 Bark 失败处理；
-- 日志等级与错误日志 200 条上限；
-- 国内搜索 URL 规范化恢复，以及跨站点跳转保护；
-- 合成 HTML 浏览器交互回归。
+## 10. Troubleshooting
 
-发布依据以 [docs/ACCEPTANCE.md](ACCEPTANCE.md) 为准。模拟测试通过不等于 Bark 真机、连续三轮或真实新增帖子的验收通过。
+If the page asks for login or verification, complete the action in the browser for the selected region and press Enter in the terminal. Do not copy cookies, bypass verification, or perform high-frequency retries.
+
+If the log reports an interrupted search navigation, a same-site search path with only a trailing slash added is recovered as `WARNING 搜索页 URL 已规范化`. A login/verification page, another site, or another path remains an error and should be investigated in `errors.log`.
+
+The project-local log directory is `D:\\BayRent\\log`, not `%LOCALAPPDATA%\\BayRent`. Start the program once if the directory does not exist. Stop the program with `Ctrl+C` in the terminal running `start.cmd`.
+
+## 11. Contribution constraints
+
+Future changes should add a reproducing test first, make the smallest useful change, and update README, BACKLOG, HANDOFF, and CHANGELOG as appropriate. Keep V2.0 features such as AI, dashboards, cloud deployment, and multi-platform notifications out of scope until the V1.0 MVP is complete.
+
+---
+
+# BayRent 技术文档（中文参考）
+
+本文档的英文版本位于上方，以下内容用于中文维护和本地交接。
+
+## 1. 范围与边界
+
+当前版本聚焦单关键词监控、确认“最新”排序、首次静默建档、跨重启去重、可打开的帖子链接和失败可见性。程序不会联系房东、绕过登录或验证，也不包含 AI 分析、云端部署、管理面板和多平台通知。
+
+真实登录、验证码/验证、Bark Device Key 和设备确认都由用户在本机完成。浏览器 session、数据库和日志只保存在本机，不应提交或分享。
+
+## 2. 运行结构
+
+`start.cmd` 启动 `monitor.py` 的 `main()`。主流程依次选择区域、创建适配器、打开持久化浏览器 session，然后循环执行 `MonitorFacade.scan()`、SQLite 建档、去重和通知。
+
+扫描流程为：`navigate_to_search()` 打开搜索页 → `guard()` 检查登录/验证/访问限制 → 适配器选择并确认“最新” → `extract()` 读取帖子 ID 和标题 → `record()` 建档 → `deliver()`/`notify()` 提示。
+
+## 3. 区域适配器
+
+| 区域 | 适配器 | 入口 | 浏览器目录 |
+| --- | --- | --- | --- |
+| 中国账号 | `ChinaSiteAdapter` | `https://www.xiaohongshu.com` | `%LOCALAPPDATA%\\BayRent\\browser` |
+| 海外账号 | `OverseasSiteAdapter` | `https://www.rednote.com/zh` | `%LOCALAPPDATA%\\BayRent\\browser-overseas` |
+
+两个区域共用 `%LOCALAPPDATA%\\BayRent\\history.db`，但使用独立登录 session。帖子 ID 是共享数据库中的主键，避免跨账号重复建档和提醒。
+
+中国和海外页面的排序控件可能不同，但都必须验证“最新”已选中。无法验证时不会把默认顺序冒充最新，也不会建立本轮记录。
+
+国内页面可能把 `/search_result?keyword=...` 规范化为 `/search_result/?keyword=...`，从而让 Playwright 报告导航被打断。程序只在 host、路径和 `keyword` 都匹配时恢复，并等待页面完成加载；跨站点或登录验证跳转仍然报错。
+
+## 4. 数据模型与去重
+
+数据库位于 `%LOCALAPPDATA%\\BayRent\\history.db`，包括：
+
+- `sources(q PRIMARY KEY)`：已经监控过的关键词；
+- `notes(id PRIMARY KEY, q, title, url, status, found)`：帖子和通知状态。
+
+首次看到关键词时，符合条件的帖子标为 `baseline` 并静默建档；标题命中排除词时标为 `excluded`；后续新帖子标为 `pending`，通知成功后更新为 `sent`。重启后继续使用同一个数据库。
+
+## 5. 登录与浏览器生命周期
+
+程序通过 Playwright persistent context 复用所选区域的浏览器 session。登录目录不在仓库中。需要登录、验证或访问受限时，程序显示原因并等待用户处理。不要复制、提交或发送浏览器目录、Cookie、验证码和账号凭据。
+
+## 6. 通知与隐私
+
+默认使用 Windows `winsound.MessageBeep()` 和终端输出。Bark Key 只在当前进程中使用，不写入配置、日志或 Git；启动时先发送测试通知。帖子通知只使用公开帖子链接，不带搜索查询参数。
+
+## 7. 日志与恢复
+
+项目根目录下的 `log/activity.log` 记录运行状态，`log/errors.log` 只保留最近 200 条错误。`INFO` 表示正常流程，`WARNING` 表示自动重试、页面诊断或 URL 规范化恢复，`ERROR` 表示暂停、浏览器关闭、登录/验证失败或推送失败。
+
+普通临时错误按 30/60/120 秒退避，最多重试 3 次。登录、验证码、访问限制和推送失败需要人工处理，不通过高频重试绕过站点限制。失败轮次不会建立历史记录。
+
+## 8. 配置
+
+`config.json` 的 `keywords` 配置搜索词，`minutes` 配置间隔，`budget` 用于标题价格提示，`exclude` 配置排除词，`latest_required` 控制是否强制确认最新排序。修改后需要重启 `start.cmd`。
+
+## 9. 测试与验收
+
+运行 `.venv\\Scripts\\python.exe -m unittest -v test_monitor.py` 或 `test.cmd`。当前测试覆盖区域 URL、海外路径、最新状态、透明节点、ID 去重、静默建档、通知队列、日志等级、错误日志上限、国内 URL 规范化恢复、跨站点保护和合成 HTML 浏览器交互。
+
+发布依据以 [docs/ACCEPTANCE.md](ACCEPTANCE.md) 为准。模拟测试通过不等于 Bark 真机、连续三轮或真实新增帖子全部验收通过。
 
 ## 10. 常见排查
 
-### 页面提示需要登录或验证
+登录或验证时在所选区域浏览器中完成操作，再回终端按回车。若搜索导航只增加了同站点路径尾斜杠，程序会记录 `WARNING 搜索页 URL 已规范化` 并继续；如果跳到登录验证页、另一站点或其他路径，应查看 `errors.log`。
 
-在弹出的所选区域浏览器中完成处理，回终端按回车。不要复制 Cookie，也不要绕过验证或进行高频重试。
+日志目录是项目根目录下的 `D:\\BayRent\\log`，不是 `%LOCALAPPDATA%\\BayRent`。停止程序时在运行 `start.cmd` 的终端按 `Ctrl+C`。
 
-### 日志显示搜索导航中断
+## 11. 开发约束
 
-如果实际 URL 只是同站点搜索路径多了尾斜杠，程序会记录 `WARNING 搜索页 URL 已规范化` 并继续。若 URL 指向登录验证页、另一站点或其他路径，应查看 `errors.log` 并按提示处理。
-
-### 看不到日志目录
-
-先启动一次程序；`log` 目录会在配置日志时自动创建。目录位置是项目根目录下的 `D:\\BayRent\\log`，而不是 `%LOCALAPPDATA%\\BayRent`。
-
-### 停止程序
-
-在运行 `start.cmd` 的窗口按 `Ctrl+C`。不要直接操作弹出的浏览器窗口；浏览器由程序控制，登录或验证时按终端提示操作。
-
-## 11. 继续开发约束
-
-后续改动应保持：先添加能复现问题的测试，再做最小修改；通过测试后更新 README、BACKLOG、HANDOFF 和必要的 CHANGELOG。V1.0 未完成前不扩展 AI、仪表盘、云部署、多平台通知等 V2.0 功能。
+后续改动应先补复现测试，再做最小修改，并同步更新 README、BACKLOG、HANDOFF 和 CHANGELOG。V1.0 MVP 完成前不扩展 AI、仪表盘、云部署和多平台通知等 V2.0 功能。

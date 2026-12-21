@@ -89,6 +89,10 @@
 - 真实结果：选择中国账号运行新版 `start.cmd`，搜索页完成 URL 规范化处理，确认“最新”成功，读取 18 条帖子并完成本轮。
 - 测试：完整测试通过 20/20，`py_compile` 和 `git diff --check` 通过。
 - 文档：新增 [docs/TECHNICAL.md](TECHNICAL.md)，记录 V1.0 架构、数据模型、日志、恢复策略和排查方法。
+
+## 2026-12-21 文档双语化
+
+- 修改：README 和 `docs/TECHNICAL.md` 均保留中文版本并新增完整 English 版本，方便 GitHub 展示和求职技术评审。
 # 2026-12-20 Bark Key 输入确认体验
 
 - 修改：Bark Device Key 改为可见输入，回车后仍显示前 3 位、后 4 位和总字符数的脱敏摘要；提示明确不要把 Apple APNs Device Token 当作 Bark Key。
