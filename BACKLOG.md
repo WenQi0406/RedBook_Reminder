@@ -42,3 +42,8 @@
 - 已完成：输入 Bark Device Key 时可见回显，并在回车后显示脱敏摘要和字符数；同时区分 Bark Device Key 与 Apple APNs Device Token。
 - 已验证：`python -m unittest -v test_monitor.py` 通过 6/6，Python 编译检查通过。
 - 下一步：继续进行 A5 Bark 真机通知验收。
+## 2026-12-20 监控异常自动恢复
+
+- 已完成：普通页面加载、筛选入口缺失和超时错误按 30/60/120 秒退避自动重试，最多 3 次；登录、验证、访问限制和推送失败仍需人工确认。
+- 已验证：`python -m unittest -v test_monitor.py` 通过 7/7，Python 编译检查和 `git diff --check` 通过。
+- 未验证：尚未进行真实网络故障与连续三轮自动恢复验收。

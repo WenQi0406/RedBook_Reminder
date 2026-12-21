@@ -9,6 +9,8 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.getenv("LOCALAPPDATA", str(Path.home()))) / "BayRent"
 BASE = 'https://www.xiaohongshu.com'
+RETRY_DELAYS = (30, 60, 120)
+MANUAL_PAUSE_PATTERN = re.compile(r'登录|验证|访问频繁|访问异常|访问受限|请登录|推送失败')
 
 def say(msg):
     print(datetime.now().strftime('%m-%d %H:%M:%S'), msg, flush=True)
@@ -29,6 +31,9 @@ def mask_bark_key(key):
     if len(key) <= 7:
         return '*' * len(key) + f' ({len(key)} chars)'
     return f'{key[:3]}...{key[-4:]} ({len(key)} chars)'
+
+def can_auto_retry(err):
+    return not MANUAL_PAUSE_PATTERN.search(describe_error(err))
 
 def notify(key, title, body, url=''):
     say(f'{title} | {body} {url}')
@@ -225,6 +230,7 @@ def main():
             page = ctx.pages[0] if ctx.pages else ctx.new_page()
             page.goto(BASE+'/explore',wait_until='commit',timeout=60000)
             input('在弹出的浏览器完成登录，再回这里按回车。运行时请勿操作此窗口。')
+            retry_attempt = 0
             while True:
                 try:
                     if not deliver(db,key,cfg):
@@ -234,15 +240,23 @@ def main():
                         record(db,cfg,q,rows)
                         if not deliver(db,key,cfg):
                             raise ValueError('推送失败，待发送记录已保留')
+                    retry_attempt = 0
                     say(f"本轮完成，{cfg['minutes']} 分钟后继续。Ctrl+C 停止")
                     time.sleep(cfg['minutes']*60)
                 except Exception as err:
                     reason = describe_error(err)
                     say('监控暂停原因 | ' + reason)
-                    notify(key,'BayRent 已暂停',reason+'，请查看电脑')
                     if page.is_closed():
                         break
+                    if can_auto_retry(err) and retry_attempt < len(RETRY_DELAYS):
+                        delay = RETRY_DELAYS[retry_attempt]
+                        retry_attempt += 1
+                        say(f'将在 {delay} 秒后自动重试（第 {retry_attempt}/{len(RETRY_DELAYS)} 次），不会建立本轮记录')
+                        time.sleep(delay)
+                        continue
+                    notify(key,'BayRent 已暂停',reason+'，请查看电脑')
                     input('处理完毕按回车重新检查，或 Ctrl+C 退出。访问受限请停止。')
+                    retry_attempt = 0
         finally:
             ctx.close()
 

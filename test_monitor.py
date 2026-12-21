@@ -7,6 +7,12 @@ class Local(unittest.TestCase):
         self.assertEqual(mask_bark_key('abcdefghijk'), 'abc...hijk (11 chars)')
         self.assertEqual(mask_bark_key('12345678'), '123...5678 (8 chars)')
 
+    def test_auto_retry_only_for_transient_errors(self):
+        self.assertTrue(can_auto_retry(ValueError('未能选择“最新”：页面没有排序入口')))
+        self.assertTrue(can_auto_retry(TimeoutError('页面加载超时')))
+        self.assertFalse(can_auto_retry(ValueError('请检查登录或验证码')))
+        self.assertFalse(can_auto_retry(ValueError('推送失败，待发送记录已保留')))
+
     def test_error_reason_keeps_details(self):
         class Error(Exception):
             pass

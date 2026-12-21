@@ -77,3 +77,9 @@
 - 修改：Bark Device Key 改为可见输入，回车后仍显示前 3 位、后 4 位和总字符数的脱敏摘要；提示明确不要把 Apple APNs Device Token 当作 Bark Key。
 - 测试：`python -m unittest -v test_monitor.py` 通过 6/6，`py_compile` 通过。
 - 未验证：尚未发送新的真实 Bark 测试通知。
+## 2026-12-20 监控异常自动恢复
+
+- 修改：普通临时错误不再立即等待回车，按 30 秒、60 秒、120 秒退避自动重试，最多 3 次；成功后恢复原来的轮询间隔。
+- 安全边界：登录失效、验证码、访问频繁/异常/受限、推送失败和浏览器关闭不会自动高频重试，仍提示人工处理或退出。
+- 测试：`python -m unittest -v test_monitor.py` 通过 7/7，`py_compile` 和 `git diff --check` 通过。
+- 未验证：需要用户在真实运行中观察一次临时页面错误是否自动恢复；A4/A6 仍未完成完整真实验收。
