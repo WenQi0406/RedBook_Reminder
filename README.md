@@ -53,7 +53,8 @@ Edit `config.json` and restart the monitor:
 | Field | Description |
 | --- | --- |
 | `keywords` | Search keywords. Use one keyword for the V1.0 acceptance flow. |
-| `minutes` | Delay between completed rounds; must be at least 1. |
+| `minutes` | Minimum delay after a completed round; must be at least 1. |
+| `minutes_max` | Maximum delay after a completed round; must be greater than or equal to `minutes`. |
 | `exclude` | Titles containing these terms are excluded. |
 | `budget` | Used only to annotate dollar prices found in titles; it is not a hard filter. |
 | `latest_required` | Defaults to `true`; the monitor must confirm “Latest” before reading results. |
@@ -77,7 +78,7 @@ Bark input accepts a Device Key or a complete push URL. It is not an Apple APNs 
 
 ## Recovery and logging
 
-Temporary page-load, missing-control, and timeout errors use 30/60/120-second backoff retries, up to three attempts. Login failures, verification pages, access restrictions, and push failures pause for manual handling instead of bypassing site controls.
+After each successful round, the monitor waits a random whole number of minutes between `minutes` and `minutes_max`. The default project configuration uses 5–20 minutes to avoid a rigid polling schedule and reduce unnecessary load; this is rate limiting, not a stealth or access-control bypass. Temporary page-load, missing-control, and timeout errors use 30/60/120-second backoff retries, up to three attempts. Login failures, verification pages, access restrictions, and push failures pause for manual handling instead of bypassing site controls.
 
 Logs are stored in the project directory:
 
@@ -163,7 +164,8 @@ test.cmd
 | 配置项 | 说明 |
 | --- | --- |
 | `keywords` | 搜索关键词列表；V1.0 验收建议只保留一个关键词。 |
-| `minutes` | 每轮完成后的等待分钟数，必须大于等于 1。 |
+| `minutes` | 每轮完成后的最短等待分钟数，必须大于等于 1。 |
+| `minutes_max` | 每轮完成后的最长等待分钟数，必须大于等于 `minutes`。 |
 | `exclude` | 标题包含这些词的帖子会被排除。 |
 | `budget` | 仅用于提示标题中的美元价格是否超过预算，不是硬过滤条件。 |
 | `latest_required` | 默认为 `true`，必须确认“最新”后才读取结果。 |
@@ -187,7 +189,7 @@ Bark 输入使用 Device Key 或完整推送网址，不是 Apple APNs Device To
 
 ## 自动恢复与日志
 
-页面加载、筛选入口缺失和超时等普通错误按 30/60/120 秒退避重试，最多 3 次。登录失效、验证码、访问限制和推送失败需要人工处理，不通过高频重试绕过站点限制。
+每轮成功后会在 `minutes` 到 `minutes_max` 之间随机等待一个整数分钟；默认配置为 5–20 分钟，用于限速和减少不必要的固定频率访问，不用于伪装或绕过站点检测。页面加载、筛选入口缺失和超时等普通错误仍按 30/60/120 秒退避重试，最多 3 次。登录失效、验证码、访问限制和推送失败需要人工处理。
 
 日志保存在项目目录：
 

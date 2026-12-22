@@ -1,4 +1,4 @@
-import json, os, re, sqlite3, time, logging
+import json, os, random, re, sqlite3, time, logging
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 from urllib.request import Request, urlopen
@@ -20,6 +20,22 @@ ACCOUNT_REGIONS = {
 }
 RETRY_DELAYS = (30, 60, 120)
 MANUAL_PAUSE_PATTERN = re.compile(r'登录|验证|访问频繁|访问异常|访问受限|请登录|推送失败')
+
+
+def poll_interval_bounds(cfg):
+    minimum = cfg.get('minutes', 5)
+    maximum = cfg.get('minutes_max', minimum)
+    if not isinstance(minimum, int) or isinstance(minimum, bool) or \
+       not isinstance(maximum, int) or isinstance(maximum, bool):
+        raise ValueError('minutes 和 minutes_max 必须是整数')
+    if minimum < 1 or maximum < minimum:
+        raise ValueError('请检查 minutes 和 minutes_max，必须满足 1 <= minutes <= minutes_max')
+    return minimum, maximum
+
+
+def choose_poll_delay_minutes(cfg):
+    minimum, maximum = poll_interval_bounds(cfg)
+    return random.randint(minimum, maximum)
 
 
 class SiteAdapter:
@@ -527,8 +543,9 @@ def main():
     DATA.mkdir(parents=True,exist_ok=True)
     configure_logging()
     cfg = json.loads((ROOT/'config.json').read_text(encoding='utf-8-sig'))
-    if not cfg['keywords'] or cfg['minutes'] < 1:
-        raise ValueError('请检查关键词和间隔')
+    if not cfg['keywords']:
+        raise ValueError('请检查关键词')
+    poll_interval_bounds(cfg)
     region_key, region_name, base, profile_name = select_region()
     adapter = create_site_adapter(region_key)
     cfg = prepare_config_for_adapter(adapter, cfg)
@@ -573,8 +590,9 @@ def main():
                         if not deliver(db,key,cfg):
                             raise ValueError('推送失败，待发送记录已保留')
                     retry_attempt = 0
-                    say(f"本轮完成，{cfg['minutes']} 分钟后继续。Ctrl+C 停止")
-                    time.sleep(cfg['minutes']*60)
+                    delay_minutes = choose_poll_delay_minutes(cfg)
+                    say(f"本轮完成，预计 {delay_minutes} 分钟后继续。Ctrl+C 停止")
+                    time.sleep(delay_minutes * 60)
                 except Exception as err:
                     reason = describe_error(err)
                     log_error('监控暂停原因 | ' + reason)

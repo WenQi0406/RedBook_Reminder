@@ -151,6 +151,24 @@ class Local(unittest.TestCase):
         self.assertFalse(can_auto_retry(ValueError('请检查登录或验证码')))
         self.assertFalse(can_auto_retry(ValueError('推送失败，待发送记录已保留')))
 
+    def test_poll_interval_uses_configured_random_bounds(self):
+        cfg = {'minutes': 5, 'minutes_max': 20}
+        with patch('monitor.random.randint', return_value=13) as randint:
+            self.assertEqual(choose_poll_delay_minutes(cfg), 13)
+        randint.assert_called_once_with(5, 20)
+
+    def test_poll_interval_legacy_config_remains_fixed(self):
+        self.assertEqual(poll_interval_bounds({'minutes': 5}), (5, 5))
+        with patch('monitor.random.randint', return_value=5) as randint:
+            self.assertEqual(choose_poll_delay_minutes({'minutes': 5}), 5)
+        randint.assert_called_once_with(5, 5)
+
+    def test_poll_interval_rejects_invalid_bounds(self):
+        with self.assertRaises(ValueError):
+            poll_interval_bounds({'minutes': 0, 'minutes_max': 20})
+        with self.assertRaises(ValueError):
+            poll_interval_bounds({'minutes': 20, 'minutes_max': 5})
+
     def test_error_log_keeps_latest_200_records(self):
         with tempfile.TemporaryDirectory() as folder:
             error_log = Path(folder) / 'log' / 'errors.log'

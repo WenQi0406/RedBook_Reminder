@@ -123,7 +123,7 @@ Logs are stored in the project-local `log` directory:
 | `WARNING` | automatic backoff retries, page diagnostics, domestic URL normalization recovery |
 | `ERROR` | monitor pauses, closed browser, login/verification failures, Bark failures |
 
-Temporary errors use 30/60/120-second backoff, up to three attempts. Login failures, verification, access restrictions, and push failures require manual handling and are not bypassed with high-frequency retries. A failed round does not create history records, preventing an error page from polluting the deduplication baseline.
+After each successful round, the monitor waits a random whole number of minutes between `minutes` and `minutes_max`. The default project configuration is 5–20 minutes. This is conservative rate limiting to avoid a rigid polling schedule and unnecessary load; it is not a stealth or access-control bypass. Temporary errors still use 30/60/120-second backoff, up to three attempts. Login failures, verification, access restrictions, and push failures require manual handling. A failed round does not create history records, preventing an error page from polluting the deduplication baseline.
 
 ## 8. Configuration
 
@@ -132,7 +132,8 @@ Runtime parameters are stored in the project-root `config.json`:
 | Field | Purpose |
 | --- | --- |
 | `keywords` | Search keyword list; one keyword is recommended for V1.0 |
-| `minutes` | Interval between rounds; must be at least 1 |
+| `minutes` | Minimum interval after a successful round; must be at least 1 |
+| `minutes_max` | Maximum interval after a successful round; must be greater than or equal to `minutes` |
 | `budget` | Adds annotations for dollar prices in titles; not a hard filter |
 | `exclude` | Marks titles containing these terms as excluded |
 | `latest_required` | Requires verified “Latest” sorting; defaults to `true` |
@@ -221,7 +222,7 @@ Future changes should add a reproducing test first, make the smallest useful cha
 
 ## 8. 配置
 
-`config.json` 的 `keywords` 配置搜索词，`minutes` 配置间隔，`budget` 用于标题价格提示，`exclude` 配置排除词，`latest_required` 控制是否强制确认最新排序。修改后需要重启 `start.cmd`。
+`config.json` 的 `keywords` 配置搜索词，`minutes` 和 `minutes_max` 配置成功轮次后的随机等待范围，`budget` 用于标题价格提示，`exclude` 配置排除词，`latest_required` 控制是否强制确认最新排序。默认范围为 5–20 分钟，用于限速而不是规避检测。修改后需要重启 `start.cmd`。
 
 ## 9. 测试与验收
 
