@@ -300,6 +300,28 @@ class Local(unittest.TestCase):
         self.assertEqual(db.execute('SELECT COUNT(*) FROM note_analysis').fetchone()[0], 1)
         db.close()
 
+    def test_delivery_reads_body_and_replaces_old_title_cache(self):
+        from unittest.mock import Mock
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        init(db)
+        provider = Mock(provider_name='ollama', model_name='test', supports_post_body=True)
+        provider.analyze.return_value = AnalysisResult()
+        title = '2B2B 转租'
+        body = '整套 $3,600/月，2027年2月1日可入住。'
+        record(db, {'exclude': []}, '湾区', [])
+        record(db, {'exclude': []}, '湾区', [('a' * 24, title)], 'https://www.rednote.com/zh')
+        url = 'https://www.rednote.com/zh/search_result/' + 'a' * 24
+        analyze_note(db, provider, 'a' * 24, title)
+        loader = Mock(return_value=body)
+        with patch('monitor.notify', side_effect=[False, True]) as notify_post:
+            self.assertFalse(deliver(db, '', {'budget': 2000}, provider, load_body=loader))
+            self.assertTrue(deliver(db, '', {'budget': 2000}, provider, load_body=loader))
+        loader.assert_called_once_with(url)
+        provider.analyze.assert_called_with(title, body)
+        self.assertEqual(notify_post.call_args.args[3], url)
+        self.assertEqual(provider.analyze.call_count, 2)
+
     def test_id_dedup_across_accounts(self):
         db = sqlite3.connect(':memory:')
         init(db)

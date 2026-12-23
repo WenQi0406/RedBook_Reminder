@@ -4,7 +4,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 from datetime import datetime
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import TimeoutError as BrowserTimeout, sync_playwright
 from analysis import AnalysisResult, create_analysis_provider
 
 ROOT = Path(__file__).resolve().parent
@@ -287,7 +287,7 @@ def record(db, cfg, q, rows, base=BASE):
         db.execute('INSERT OR IGNORE INTO sources VALUES(?)',(q,))
     say(f"{q} | 读取 {len(rows)} 条，首次见到 {count} 条" + ('，首次建档不通知' if first else ''))
 
-def analyze_note(db, provider, ident, title):
+def analyze_note(db, provider, ident, title, load_body=None):
     if provider is None:
         return AnalysisResult()
     cached = db.execute(
@@ -295,27 +295,39 @@ def analyze_note(db, provider, ident, title):
     ).fetchone()
     if cached and cached[0] == provider.provider_name and cached[1] == provider.model_name:
         try:
-            return AnalysisResult.from_dict(json.loads(cached[2]))
+            result = AnalysisResult.from_dict(json.loads(cached[2]))
+            if not load_body or result.metadata.get('source') == 'post_body_v1':
+                return result
         except (TypeError, ValueError, json.JSONDecodeError):
             pass
+    content = load_body() if load_body else ''
     try:
-        result = provider.analyze(title)
+        result = provider.analyze(title, content) if content else provider.analyze(title)
     except Exception as err:
         log_error('AI 分析失败 | ' + type(err).__name__)
         return AnalysisResult()
+    if load_body and not content:
+        return result
+    payload = result.to_dict()
+    if content:
+        payload['metadata']['source'] = 'post_body_v1'
     with db:
         db.execute(
             '''INSERT OR REPLACE INTO note_analysis(note_id, provider, model, result)
                VALUES(?,?,?,?)''',
             (ident, provider.provider_name, provider.model_name,
-             json.dumps(result.to_dict(), ensure_ascii=False)),
+             json.dumps(payload, ensure_ascii=False)),
         )
     return result
 
 
-def deliver(db, key, cfg, provider=None):
+def deliver(db, key, cfg, provider=None, *, load_body=None):
     for ident,q,title,url in db.execute("SELECT id,q,title,url FROM notes WHERE status='pending' ORDER BY rowid").fetchall():
-        hint = analyze_note(db, provider, ident, title).summary(cfg['budget'])
+        url = post_detail_url(url)
+        loader = None
+        if load_body and getattr(provider, 'supports_post_body', False):
+            loader = lambda: load_body(url)
+        hint = analyze_note(db, provider, ident, title, loader).summary(cfg['budget'])
         if not notify(key, '新发现 · '+q, title+' | '+hint, url):
             return False
         with db:
@@ -327,6 +339,55 @@ def guard(page):
     if re.search('扫码登录|登录后查看|登录后搜索|请先登录|安全验证|完成验证|访问频繁|访问异常|滑块验证|请登录后',text) or \
        page.locator('.login-container:visible, .login-modal:visible, iframe[src*="captcha"]:visible').count():
         raise ValueError('请检查登录、验证码或访问限制')
+
+
+def post_detail_url(url):
+    parsed = urlsplit(url)
+    match = re.fullmatch(r'/zh/explore/([a-fA-F0-9]{24})/?', parsed.path)
+    if parsed.hostname in {'rednote.com', 'www.rednote.com'} and match:
+        return f'https://www.rednote.com/zh/search_result/{match[1]}'
+    return url
+
+
+def read_post_body(context, url):
+    url = post_detail_url(url)
+    target = urlsplit(url)
+    hosts = {'xiaohongshu.com', 'www.xiaohongshu.com', 'rednote.com', 'www.rednote.com'}
+    if target.scheme != 'https' or target.hostname not in hosts or not re.fullmatch(
+        r'/(?:zh/)?(?:explore|search_result)/[a-fA-F0-9]{24}/?', target.path
+    ):
+        say('帖子正文未读取，使用标题分析', logging.WARNING)
+        return ''
+
+    detail = context.new_page()
+    try:
+        response = detail.goto(url, wait_until='domcontentloaded', timeout=15000)
+        if response and response.status in (401, 403, 429):
+            raise ValueError('帖子访问受限，请检查登录或验证')
+        actual = urlsplit(detail.url)
+        if (actual.hostname or '').removeprefix('www.') != target.hostname.removeprefix('www.'):
+            raise ValueError('帖子页面跳转，访问受限，请检查登录状态')
+        guard(detail)
+        if actual.path.rstrip('/').split('/')[-1] == target.path.rstrip('/').split('/')[-1]:
+            body = detail.locator(
+                '#detail-desc:visible, .note-content .desc:visible, [data-testid="note-desc"]:visible'
+            ).first
+            try:
+                content = body.inner_text(timeout=6000).strip()
+            except BrowserTimeout:
+                guard(detail)
+            else:
+                guard(detail)
+                if content:
+                    return content[:12000]
+        say('帖子正文未读取，使用标题分析', logging.WARNING)
+        return ''
+    except BrowserTimeout:
+        say('帖子正文读取超时，使用标题分析', logging.WARNING)
+        return ''
+    finally:
+        if not detail.is_closed():
+            detail.close()
 
 def _is_selected(locator):
     return bool(locator.evaluate("""el => {
@@ -590,7 +651,7 @@ def main():
     profile_dir = DATA / profile_name
     say(f'监控启动 | 账号区域 {adapter.region_name} | 入口 {adapter.base_url} | 浏览器目录 {profile_dir}')
     print('湾区转租监控 | 数据目录', DATA)
-    print('启用 Bark 后会把标题、关键词和公开链接发给 api.day.app。直接回车只用本地提示音和日志。')
+    print('启用 Bark 后会把标题、关键词、AI 摘要和公开链接发给 api.day.app。直接回车只用本地提示音和日志。')
     while True:
         key = input('Bark Device Key 或示例网址（输入可见，仅本机使用，不保存）: ').strip()
         if not key:
@@ -607,18 +668,19 @@ def main():
         ctx = pw.chromium.launch_persistent_context(str(profile_dir),headless=False)
         try:
             page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            load_body = lambda url: read_post_body(ctx, url)
             page.goto(adapter.explore_url(),wait_until='commit',timeout=60000)
             input('在弹出的浏览器完成登录，再回这里按回车。运行时请勿操作此窗口。')
             retry_attempt = 0
             while True:
                 try:
                     say('监控开始检查')
-                    if not deliver(db,key,cfg,analysis_provider):
+                    if not deliver(db,key,cfg,analysis_provider,load_body=load_body):
                         raise ValueError('推送失败，待发送记录已保留')
                     for q in cfg['keywords']:
                         rows = facade.scan(page,q,cfg)
                         record(db,cfg,q,rows,adapter.base_url)
-                        if not deliver(db,key,cfg,analysis_provider):
+                        if not deliver(db,key,cfg,analysis_provider,load_body=load_body):
                             raise ValueError('推送失败，待发送记录已保留')
                     retry_attempt = 0
                     delay_minutes = choose_poll_delay_minutes(cfg)

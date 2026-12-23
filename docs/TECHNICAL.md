@@ -71,7 +71,7 @@ The China site may normalize `/search_result?keyword=...` to `/search_result/?ke
 
 ## 4. Data model and deduplication
 
-Data directory: `%LOCALAPPDATA%\\BayRent`.
+Both account regions share the local SQLite file `%LOCALAPPDATA%\BayRent\history.db`.
 
 SQLite creates these tables at startup:
 
@@ -88,6 +88,14 @@ CREATE TABLE notes(
   status TEXT,
   found TEXT DEFAULT (datetime('now','localtime'))
 );
+
+CREATE TABLE note_analysis(
+  note_id TEXT PRIMARY KEY,
+  provider TEXT,
+  model TEXT,
+  result TEXT,
+  analyzed TEXT DEFAULT (datetime('now','localtime'))
+);
 ```
 
 `record()` follows these rules:
@@ -100,6 +108,10 @@ CREATE TABLE notes(
 - the same database is reused after restart, preventing repeated notifications.
 
 If a legacy Overseas history database exists, it is merged into the shared `history.db` by note ID during startup.
+
+`sources.q` tracks keywords that have completed their first scan. `notes.q` records the keyword that first inserted the post, and `found` is the local insertion time. `note_analysis.note_id` corresponds to `notes.id` and allows one cached result per post. The cache can be reused when its provider, model, and required input source match. Reanalysis replaces the cached row and updates its local timestamp.
+
+`note_analysis.result` contains JSON with housing type, rental arrangement, rent, pets, cooking, laundry, and evidence excerpts. Its `details` object can contain stated per-person monthly rent, move-in timing, lease end, and utilities. `metadata.source` is `post_body_v1` when the analysis used the body. The full body is held in memory during analysis. SQLite stores the result and its evidence excerpts.
 
 ## 5. Login and browser lifecycle
 
@@ -122,7 +134,14 @@ Desktop notification uses Windows `winsound.MessageBeep()` and terminal output. 
 
 The user may enter a Bark Device Key or a complete push URL. The key stays in the current process only: it is not written to configuration or logs and is not committed to Git. A test notification is sent before normal monitoring continues. Post notifications contain the public post URL without search-process query parameters.
 
-The V2.0 analysis layer in `analysis.py` sends the title to a selected `AnalysisProvider`. `OllamaAnalysisProvider` uses the local `/api/generate` endpoint and a JSON schema for rent, pets, cooking, laundry, and space fields. Space is split into `layout` (`studio`, `1b1b`, `2b2b`, `room`), `housing_type` (`adu`, `apartment`, `house`, `condo`), and `arrangement` (`entire_unit`, `private_room`, `shared_room`). `AnalysisResult` normalizes unsupported or missing values to `unknown`, keeps evidence text, and produces a conservative notification summary. Provider output is checked against the supplied title: evidence must exist in the title, and a rent amount must be present as a complete number; otherwise the field is downgraded to `unknown`. Results are cached by note ID, provider, and model in `note_analysis`. `OpenAICompatibleAnalysisProvider` is an extension point and is not called unless explicitly enabled.
+### 6.1 Post collection and AI delivery
+
+1. At the start of a round, BayRent tries any pending notifications. For each keyword, it then verifies “Latest” under the default configuration, reads the loaded cards, and saves the new IDs, titles, and links to SQLite.
+2. BayRent processes pending posts in insertion order after each keyword scan. With local Ollama enabled and no usable cache, it opens an individual post in a separate tab within the existing session. The search tab stays open. Overseas posts use the search-result detail route.
+3. BayRent reads the visible body, closes the detail tab, and submits the title and body to local Ollama. The model returns structured fields and evidence. When the body cannot be read, BayRent logs a warning and analyzes the title. Login and access barriers pause monitoring.
+4. BayRent sends each summary and public link as soon as that post is ready. Success marks the post `sent`. A push failure leaves it `pending` and stops the current delivery pass. A matching cached analysis can be reused on retry.
+
+The Ollama JSON schema separates housing layout, building type, and rental arrangement. Evidence is checked against the supplied text, and rent amounts must appear as complete numbers in their evidence. Missing or unsupported fields are marked `unknown`. The optional OpenAI-compatible provider receives the title. Bark receives the post title, keyword, public link, and summary when enabled.
 
 ## 7. Logging and recovery
 
@@ -159,7 +178,7 @@ Runtime parameters are stored in the project-root `config.json`:
 
 Restart `start.cmd` after changing the configuration. Never put Bark keys, cookies, or browser data in the configuration file.
 
-When `analysis.enabled` is `true`, `OllamaAnalysisProvider` sends the title to the local Ollama `/api/generate` endpoint with a JSON schema and temperature zero. Analysis results are cached in `note_analysis` by note ID, provider, and model. External providers are not called unless explicitly enabled.
+With AI enabled, BayRent opens pending posts in a separate tab in the existing browser session. Overseas links use the site's search-result detail route. Local Ollama receives the title and visible post body and returns structured fields with evidence. The cache distinguishes body-based results from earlier title-only results. External compatible providers receive the title when explicitly enabled.
 
 ## 9. Testing and acceptance
 
@@ -237,12 +256,17 @@ V1.0 基线聚焦单关键词监控、确认“最新”排序、首次静默建
 
 ## 4. 数据模型与去重
 
-数据库位于 `%LOCALAPPDATA%\\BayRent\\history.db`，包括：
+国内和海外账号共用本地 SQLite 文件 `%LOCALAPPDATA%\BayRent\history.db`。
 
-- `sources(q PRIMARY KEY)`：已经监控过的关键词；
-- `notes(id PRIMARY KEY, q, title, url, status, found)`：帖子和通知状态。
+| 表 | 字段 | 用途 |
+| --- | --- | --- |
+| `sources` | `q`（主键） | 记录已完成首轮扫描的关键词。 |
+| `notes` | `id`（主键）、`q`、`title`、`url`、`status`、`found` | 记录帖子 ID、首次发现它的关键词、标题、链接、提醒状态和本地建档时间。 |
+| `note_analysis` | `note_id`（主键）、`provider`、`model`、`result`、`analyzed` | 按帖子 ID 保存一份 JSON 分析结果、提供方、模型和本地分析时间。 |
 
 首次看到关键词时，符合条件的帖子标为 `baseline` 并静默建档；标题命中排除词时标为 `excluded`；后续新帖子标为 `pending`，通知成功后更新为 `sent`。重启后继续使用同一个数据库。
+
+帖子 ID 在账号和关键词之间共用，同一帖子只建档一次。分析结果包含房型、租金、宠物、做饭、洗衣和证据片段。`details` 保存原帖明确给出的人均月租、入住、到期和费用。`metadata.source=post_body_v1` 标记使用过正文的结果。正文在分析时保留于内存，数据库只保存提取结果及其证据片段。提供方、模型和所需输入来源匹配时可以复用缓存，重新分析会覆盖旧结果。
 
 ## 5. 登录与浏览器生命周期
 
@@ -251,6 +275,13 @@ V1.0 基线聚焦单关键词监控、确认“最新”排序、首次静默建
 ## 6. 通知与隐私
 
 默认使用 Windows `winsound.MessageBeep()` 和终端输出。Bark Key 只在当前进程中使用，不写入配置、日志或 Git；启动时先发送测试通知。帖子通知只使用公开帖子链接，不带搜索查询参数。
+
+### 6.1 搜索、正文读取和逐条提醒
+
+1. 每轮先处理上轮遗留的待提醒记录。随后按关键词扫描，默认验证“最新”已选中，再把当前加载的卡片 ID、标题和链接写入数据库。
+2. 每个关键词扫描后，按入队顺序处理待提醒帖子。启用本地 Ollama 且没有可复用的缓存时，使用当前登录会话的新标签页打开一条帖子，保留原搜索页。海外版使用搜索卡片的详情路由。
+3. 读取可见正文后关闭详情标签页，将标题和正文交给本地模型整理。读不到正文时记录警告并使用标题，遇到登录、验证或访问限制时暂停。
+4. 当前帖子的摘要生成后立即发送，再处理下一条。推送失败时保留 `pending` 并结束本次发送，重试时可复用匹配的分析结果。启用 Bark 时发送标题、关键词、公开链接和 AI 摘要。
 
 ## 7. 日志与恢复
 
@@ -262,7 +293,7 @@ V1.0 基线聚焦单关键词监控、确认“最新”排序、首次静默建
 
 `config.json` 的 `keywords` 配置搜索词，`minutes` 和 `minutes_max` 配置成功轮次后的随机等待范围，`budget` 用于预算判断，`exclude` 配置排除词，`latest_required` 控制是否强制确认最新排序，`analysis` 配置可选的本地/兼容 API 分析 Provider。默认范围为 5–20 分钟，用于限速而不是规避检测。修改后需要重启 `start.cmd`。
 
-启用 AI 后，默认通过本地 Ollama `/api/generate` 发送标题并要求 JSON Schema 输出；结果按帖子 ID、Provider 和模型缓存到 `note_analysis`。房型拆分为户型（Studio/1B1B/2B2B/房间）、房屋类型（ADU/公寓/独立屋/Condo）和入住安排（整租/独立房间/合租）。`AnalysisResult` 会把缺失或不支持的值规范化为 `unknown`，并保留证据片段。Provider 还会核对证据是否出现在标题中，以及租金金额是否完整；不满足时降级为“未知”。未明确启用时不会调用任何外部 API。
+本地 Ollama 的 `/api/generate` 接收标题和可见正文，并按 JSON Schema 返回分析结果。房型拆分为户型、房屋类型和入住安排。程序会检查证据是否出现在输入文本中，以及租金是否为证据中的完整金额，无法确认时标记为 `unknown`。显式启用 OpenAI-compatible 接口时，该接口接收帖子标题。
 
 ## 9. 测试与验收
 

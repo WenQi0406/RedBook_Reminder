@@ -11,7 +11,7 @@ Implemented:
 - Pluggable `AnalysisProvider` interface with local Ollama and an OpenAI-compatible extension point.
 - Structured extraction for rent, pets, cooking, laundry, and space information.
 - Space classification split into layout (`studio`, `1b1b`, `2b2b`, `room`), housing type (`adu`, `apartment`, `house`, `condo`), and arrangement (`entire_unit`, `private_room`, `shared_room`).
-- Evidence validation against the post title; incomplete or unsupported results fall back to `unknown`.
+- Local Ollama analysis opens newly queued posts and checks evidence against the title and visible body. The summary can include total rent, stated per-person rent, move-in, lease end, and utilities.
 - SQLite caching by note ID, provider, and model, so the same post is not analyzed repeatedly.
 - Windows setup scripts for Python, Playwright/Chromium, Ollama, and an optional local model download.
 - Three synthetic rental listings verified with the local `gemma3:4b` model; the current full suite passes 35/35.
@@ -105,7 +105,7 @@ Bark input accepts a Device Key or a complete push URL. It is not an Apple APNs 
 
 V2.0 uses a provider interface. The first provider is local Ollama, configured under `analysis` in `config.json`. It analyzes explicit evidence for rent, pets, cooking, laundry, and space type, then stores a structured result by note ID. Missing evidence is returned as `unknown`; the model is not allowed to invent facts.
 
-AI analysis is disabled by default. After installing Ollama and a local model, set `analysis.enabled` to `true`. The provider recognizes abstract space information such as `studio`, `1B1B`, `ADU`, private room, shared room, and entire unit. It validates returned evidence against the supplied title and downgrades unsupported or incomplete values to `unknown`. The `openai_compatible` provider is reserved for future local or external APIs; API keys are read from an environment variable and are never stored in the repository.
+AI analysis is disabled by default. Set `analysis.enabled` to `true` to enable it after installing a local model. If the body is unavailable, BayRent logs a warning and analyzes the title. The optional `openai_compatible` provider receives titles only. Bark receives the summary when enabled.
 
 The opt-in local integration test uses three synthetic rental listings and calls the real Ollama model:
 
@@ -162,7 +162,7 @@ BayRent 是一个运行在 Windows 上的个人小红书湾区转租提醒工具
 - 可扩展的 `AnalysisProvider`，已接入本地 Ollama，并预留 OpenAI-compatible 接口。
 - 结构化识别租金、宠物、做饭、洗衣和房型信息。
 - 房型拆分为户型（`studio`、`1b1b`、`2b2b`、`room`）、房屋类型（`adu`、`apartment`、`house`、`condo`）和入住安排（整租、独立房间、合租）。
-- 将模型证据与帖子标题核对；金额不完整或证据不存在时返回 `unknown`。
+- 本地 Ollama 会打开待提醒的帖子，核对标题和可见正文。摘要可包含整套租金、原帖标注的人均租金、入住时间、租期结束日期和水电费用。
 - 按帖子 ID、Provider 和模型缓存分析结果，避免重复分析。
 - 提供 Python、Playwright/Chromium、Ollama 和本地模型的一键部署脚本。
 - 使用 3 条合成租房信息通过本地 `gemma3:4b` 验证，当前完整测试为 35/35 通过。
@@ -254,7 +254,7 @@ Bark 输入使用 Device Key 或完整推送网址，不是 Apple APNs Device To
 
 V2.0 使用可扩展的 Provider 接口，第一种 Provider 是本地 Ollama。它会分析租金、宠物、做饭、洗衣和房型，并按帖子 ID 缓存结构化结果。没有证据时返回“未知”，不允许模型自行补全事实。
 
-AI 分析默认关闭。安装 Ollama 和本地模型后，将 `analysis.enabled` 改为 `true`。Provider 会识别 Studio、1B1B、ADU、独立房间、合租和整租等房型，并把模型返回的证据与帖子标题核对；金额不完整或证据不存在时降级为“未知”。`openai_compatible` Provider 为未来本地兼容服务或外部 API 预留；API Key 只从环境变量读取，不写入仓库。
+AI 分析默认关闭。安装本地模型后，将 `analysis.enabled` 改为 `true`。如果读不到正文，程序会记录警告并分析标题。可选的 `openai_compatible` 接口只接收标题。启用 Bark 时，手机提醒包含 AI 摘要。
 
 可选的本地真实模型测试使用 3 条合成租房信息，不使用真实帖子：
 

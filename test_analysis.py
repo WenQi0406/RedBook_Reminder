@@ -143,6 +143,30 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual(result.laundry_status, 'shared')
         self.assertEqual(result.space_arrangement, 'private_room')
 
+    def test_body_analysis_preserves_total_split_and_lease_evidence(self):
+        title = '东湾整套2B2B'
+        body = '整套 $3,600/月。两人分摊每人约 $1,800/月。2027年2月1日可入住。租约到2027年7月31日。水电另计。有开放式厨房。'
+        response = {'response': json.dumps({
+            'rent': {'status': 'explicit', 'amount': 3600, 'currency': 'USD', 'period': 'monthly',
+                     'evidence': '整套 $3,600/月'},
+            'space': {'layout': '2b2b', 'arrangement': 'entire_unit', 'evidence': title},
+            'cooking': {'status': 'allowed', 'evidence': '有开放式厨房'},
+            'details': {'per_person_monthly_usd': 1800, 'per_person_evidence': '每人约 $1,800/月',
+                        'move_in': '2027年2月1日可入住', 'lease_end': '租约到2027年7月31日',
+                        'utilities': '水电另计'},
+        })}
+        with patch('analysis.urlopen', return_value=Response(response)) as request:
+            result = OllamaAnalysisProvider().analyze(title, body)
+        payload = json.loads(request.call_args.args[0].data)
+        self.assertIn(body, payload['prompt'])
+        self.assertIn('details', payload['format']['required'])
+        summary = result.summary(2000)
+        self.assertEqual(result.cooking_status, 'unknown')
+        for phrase in ('2B2B · 整租', '$3,600/月', '每人约 $1,800/月', '2027年2月1日',
+                       '2027年7月31日', '水电另计'):
+            self.assertIn(phrase, summary)
+        self.assertEqual(AnalysisResult.from_dict(result.to_dict()), result)
+
     def test_provider_factory_is_disabled_by_default(self):
         self.assertIsNone(create_analysis_provider({}))
         self.assertEqual(create_analysis_provider({'enabled': True, 'provider': 'ollama'}).provider_name, 'ollama')
