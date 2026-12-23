@@ -214,6 +214,20 @@ def select_region():
             return region
         print('请输入 1 或 2')
 
+
+def select_keywords(defaults):
+    prompt = '输入租房搜索词（如 LA转租、丹佛出租、亚特兰大转租）'
+    if defaults:
+        prompt += '，回车使用 ' + '、'.join(defaults)
+    while True:
+        keyword = input(prompt + '：').strip()
+        if keyword:
+            return [keyword]
+        if defaults:
+            return list(defaults)
+        print('请输入一个搜索词')
+
+
 class BarkRetryableError(Exception):
     pass
 
@@ -701,8 +715,6 @@ def main():
     DATA.mkdir(parents=True,exist_ok=True)
     configure_logging()
     cfg = json.loads((ROOT/'config.json').read_text(encoding='utf-8-sig'))
-    if not cfg['keywords']:
-        raise ValueError('请检查关键词')
     poll_interval_bounds(cfg)
     region_key, region_name, base, profile_name = select_region()
     adapter = create_site_adapter(region_key)
@@ -710,6 +722,7 @@ def main():
     if cfg is None:
         say(f'监控未启动 | {adapter.region_name}未选择默认顺序')
         return
+    cfg['keywords'] = select_keywords(cfg.get('keywords') or [])
     facade = MonitorFacade(adapter)
     db = sqlite3.connect(DATA / 'history.db')
     init(db)
@@ -722,7 +735,8 @@ def main():
         say(f'内容分析已启用 | Provider {analysis_provider.provider_name} | 模型 {analysis_provider.model_name}')
     profile_dir = DATA / profile_name
     say(f'监控启动 | 账号区域 {adapter.region_name} | 入口 {adapter.base_url} | 浏览器目录 {profile_dir}')
-    print('湾区转租监控 | 数据目录', DATA)
+    say('本次搜索词 | ' + '、'.join(cfg['keywords']))
+    print('BayRent 租房监控 | 数据目录', DATA)
     print('启用 Bark 后会把标题、关键词、AI 摘要和公开链接发给 api.day.app。直接回车只用本地提示音和日志。')
     while True:
         key = input('Bark Device Key 或示例网址（输入可见，仅本机使用，不保存）: ').strip()

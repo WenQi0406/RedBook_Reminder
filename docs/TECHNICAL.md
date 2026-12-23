@@ -1,6 +1,6 @@
 # BayRent Technical Documentation
 
-This document describes the current V1.0 MVP and the first V2.0 analysis iteration for maintainers, reviewers, and future contributors. BayRent runs on Windows, searches Xiaohongshu/RedNote with configured keywords, deduplicates posts by note ID, and sends desktop or optional Bark notifications for new posts.
+BayRent runs on Windows, searches Xiaohongshu/RedNote, deduplicates posts by note ID, and sends desktop or optional Bark notifications. V3.0 development adds a per-run rental search term at startup.
 
 > Primary language: English. A Chinese reference follows the English documentation.
 
@@ -26,6 +26,7 @@ The user completes login, verification, Bark Device Key entry, and device confir
 start.cmd
   └─ monitor.py: main()
        ├─ select_region()                  choose China/Overseas
+       ├─ select_keywords()                enter a query or use configured defaults
        ├─ create_site_adapter()            create the region adapter
        ├─ launch_persistent_context()      reuse the selected session
        └─ polling loop
@@ -166,7 +167,7 @@ Runtime parameters are stored in the project-root `config.json`:
 
 | Field | Purpose |
 | --- | --- |
-| `keywords` | Search keyword list; one keyword is recommended for V1.0 |
+| `keywords` | Default keyword list when the startup prompt is left blank |
 | `minutes` | Minimum interval after a successful round; must be at least 1 |
 | `minutes_max` | Maximum interval after a successful round; must be greater than or equal to `minutes` |
 | `budget` | Adds annotations for dollar prices in titles; not a hard filter |
@@ -179,6 +180,8 @@ Runtime parameters are stored in the project-root `config.json`:
 | `analysis.api_key_env` | Optional environment-variable name for a compatible external API key |
 
 Restart `start.cmd` after changing the configuration. Never put Bark keys, cookies, or browser data in the configuration file.
+
+The startup prompt accepts a free-text query for the current session, including city names and rental or sublet terms. It leaves the config file intact. A new query gets its own silent baseline and shares note-ID deduplication with prior queries.
 
 With AI enabled, BayRent opens pending posts in a separate tab in the existing browser session. Overseas links use the site's search-result detail route. Local Ollama receives the title and visible post body and returns structured fields with evidence. The cache distinguishes body-based results from earlier title-only results. External compatible providers receive the title when explicitly enabled.
 
@@ -294,6 +297,8 @@ V1.0 基线聚焦单关键词监控、确认“最新”排序、首次静默建
 搜索或页面加载的临时错误按 30、60、120 秒退避。登录、验证码和访问限制需要人工处理。Bark 明确拒绝请求或连接重试耗尽时，也需人工恢复。扫描失败时保留原有去重基线，通知失败时保留该轮已保存的帖子记录。
 
 ## 8. 配置
+
+启动时可输入本次运行的租房搜索词，包含任意城市及出租、转租等文字。直接回车使用 `config.json` 的默认关键词列表。本次输入仅在当前进程使用。新关键词独立静默建档，各关键词继续共享帖子 ID 去重。
 
 `config.json` 的 `keywords` 配置搜索词，`minutes` 和 `minutes_max` 配置成功轮次后的随机等待范围，`budget` 用于预算判断，`exclude` 配置排除词，`latest_required` 控制是否强制确认最新排序，`analysis` 配置可选的本地/兼容 API 分析 Provider。默认范围为 5–20 分钟，用于限速而不是规避检测。修改后需要重启 `start.cmd`。
 

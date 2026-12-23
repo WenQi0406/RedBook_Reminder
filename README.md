@@ -1,8 +1,8 @@
 # BayRent
 
-BayRent is a Windows desktop utility that monitors Xiaohongshu/RedNote rental posts for personal use. It periodically searches with a configured keyword, records previously seen posts, and notifies the user when new posts are found. It does not contact landlords, submit rental applications, or replace human judgment.
+BayRent is a Windows desktop utility for finding rentals and sublets on Xiaohongshu/RedNote. It tracks search terms for cities worldwide and alerts you when it finds new posts. Availability depends on what people post on the selected site.
 
-> Status: V1.0 MVP pre-release; V2.0 local-LLM analysis is in progress. The China account flow has passed single-keyword real-page verification. The Overseas flow uses an independent adapter, and its logged-in RedNote filter supports “Latest”.
+> V3.0 development has started with custom rental search terms. The project remains in pre-release.
 
 ## V2.0 progress · in progress
 
@@ -26,7 +26,7 @@ Not in this iteration: image/OCR analysis, dashboards, cloud deployment, and mul
 
 ## Features
 
-- Single-keyword monitoring, with `湾区转租` as the default example.
+- Enter a rental or sublet search term at startup. Press Enter to use the configured defaults.
 - Startup account-region selection:
   - China: `https://www.xiaohongshu.com`
   - Overseas: `https://www.rednote.com/zh`
@@ -52,9 +52,10 @@ Not in this iteration: image/OCR analysis, dashboards, cloud deployment, and mul
 2. For a new installation, double-click `setup.cmd`. It creates `.venv`, installs Playwright/Chromium, installs Ollama, and optionally downloads `gemma3:4b`.
 3. Start the monitor with `start.cmd`.
 4. Select the account region: `1` for China or `2` for Overseas.
-5. Enter a Bark Device Key only if mobile notifications are needed; press Enter to use local notifications only.
-6. Log in to the selected account in the browser and return to the terminal to press Enter.
-7. Confirm that “Latest” is selected and that the displayed titles are correct. Press `Ctrl+C` to stop.
+5. Enter a search term such as `LA转租`, `丹佛出租`, or `Atlanta apartment for rent`. It applies to the current run. Press Enter to use the default keyword list.
+6. Enter a Bark Device Key for mobile notifications, or press Enter for local notifications.
+7. Log in to the selected account in the browser and return to the terminal to press Enter.
+8. Confirm that “Latest” is selected and that the titles match your search. Each new search term starts with a silent baseline. Press `Ctrl+C` to stop.
 
 The deployment details and manual Ollama commands are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). If the dependencies are already installed, `start.cmd` can be used directly.
 
@@ -70,13 +71,26 @@ Or:
 .venv\Scripts\python.exe -m unittest discover -p "test*.py" -v
 ```
 
+## When will I get a notification?
+
+Choose the account region to select Xiaohongshu or RedNote, then enter a search term for the city and type of listing you want. The first successful scan for each keyword quietly records the listings it can see. Later scans notify you about eligible listings whose post IDs BayRent has never seen. The history persists across restarts and is shared across keywords and account regions.
+
+| Search | Listings found | Notification |
+| --- | --- | --- |
+| First scan for Denver rentals (`丹佛出租`) | A and B | None. A and B are recorded in the baseline. |
+| Next scan for Denver rentals | A, B, and new listing C | C only. |
+| First scan for Denver sublets (`丹佛转租`) | C and previously unseen D | None. C has already been sent, and D is recorded in the new keyword's baseline. |
+| Next scan for Denver sublets | C, D, and previously unseen E | E only. |
+
+For listings queued for notification, optional local Ollama reads the visible post body and summarizes details such as rent, move-in date, and lease end. Each alert includes a link to the original post. Learn more in the [technical documentation](docs/TECHNICAL.md).
+
 ## Configuration
 
 Edit `config.json` and restart the monitor:
 
 | Field | Description |
 | --- | --- |
-| `keywords` | Search keywords. Use one keyword for the V1.0 acceptance flow. |
+| `keywords` | Default keyword list used when you press Enter at startup. |
 | `minutes` | Minimum delay after a completed round; must be at least 1. |
 | `minutes_max` | Maximum delay after a completed round; must be greater than or equal to `minutes`. |
 | `exclude` | Titles containing these terms are excluded. |
@@ -153,9 +167,9 @@ This project is for personal use. Follow Xiaohongshu/RedNote access rules and ac
 
 # BayRent 中文说明
 
-BayRent 是一个运行在 Windows 上的个人小红书湾区转租提醒工具。程序会按配置的关键词定期搜索小红书/RedNote，记录已经见过的帖子，并在发现新帖子时提醒用户。它不会自动联系房东、申请租房，也不替代人工判断。
+BayRent 是一个运行在 Windows 上的小红书/RedNote 找房提醒工具。你可以搜索全球不同城市的出租和转租信息，有新帖时收到提醒。搜索结果取决于所选站点上已有的帖子。
 
-> 当前状态：V1.0 MVP 预发布；V2.0 本地大语言模型分析正在开发。中国账号单关键词真实页面验收已通过；海外账号使用独立适配器，登录后的 RedNote 筛选面板支持“最新”。
+> 当前状态：V3.0 开发已启动，支持自定义租房搜索词。项目仍处于预发布阶段。
 
 ## V2.0 开发进度 · 进行中
 
@@ -179,7 +193,7 @@ BayRent 是一个运行在 Windows 上的个人小红书湾区转租提醒工具
 
 ## 功能
 
-- 单关键词监控，默认示例关键词为 `湾区转租`。
+- 启动时可输入任意城市的出租或转租关键词，直接回车使用默认配置。
 - 启动时选择账号区域：中国账号使用 `xiaohongshu.com`，海外账号使用 `rednote.com/zh`。
 - 通过区域适配器分别处理入口 URL、最新排序、卡片抽取和公开帖子链接。
 - 可选本地大语言模型分析租金、宠物、做饭、洗衣和房型；支持 Studio、1B1B、ADU、独立房间、合租和整租等抽象分类；保留证据片段，无法确认时标记为“未知”，不猜测。
@@ -203,9 +217,10 @@ BayRent 是一个运行在 Windows 上的个人小红书湾区转租提醒工具
 2. 第一次安装时双击 `setup.cmd`。它会创建 `.venv`、安装 Playwright/Chromium、安装 Ollama，并可选择下载 `gemma3:4b`。
 3. 使用 `start.cmd` 启动监控程序。
 4. 选择账号区域：`1` 中国账号，或 `2` 海外账号。
-5. 需要手机提醒时输入 Bark Device Key；不使用手机提醒时直接回车。
-6. 在弹出的浏览器中登录所选区域账号，回到终端按回车。
-7. 确认“最新”已选中且标题读取正确。按 `Ctrl+C` 停止。
+5. 输入本次搜索词，例如 `LA转租`、`丹佛出租` 或 `亚特兰大转租`。直接回车使用默认关键词列表。
+6. 需要手机提醒时输入 Bark Device Key，使用本地提醒时直接回车。
+7. 在弹出的浏览器中登录所选区域账号，回到终端按回车。
+8. 确认“最新”已选中且结果与搜索词一致。每个新关键词首轮静默建档。按 `Ctrl+C` 停止。
 
 部署细节和 Ollama 手动命令请查看 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)。依赖已经安装时，也可以直接使用 `start.cmd`。
 
@@ -221,13 +236,26 @@ test.cmd
 .venv\Scripts\python.exe -m unittest discover -p "test*.py" -v
 ```
 
+## 什么时候会收到提醒？
+
+选择账号区域决定访问小红书中国版还是海外 RedNote，再输入你想找的城市和房源关键词。每个关键词第一次成功扫描时，程序会把当时读到的帖子静默建档。后续扫描只提醒符合条件、且程序从未见过其帖子 ID 的房源。历史记录跨重启保留，并在不同关键词和账号区域之间共用。
+
+| 搜索过程 | 看到的帖子 | 提醒结果 |
+| --- | --- | --- |
+| 首次搜 `丹佛出租` | A、B | 不提醒，A 和 B 静默建档。 |
+| 下一轮搜 `丹佛出租` | A、B 和新帖 C | 只提醒 C。 |
+| 首次搜 `丹佛转租` | C 和之前没见过的 D | 不提醒。C 已经提醒过，D 记入新关键词的首轮基线。 |
+| 下一轮搜 `丹佛转租` | C、D 和之前没见过的 E | 只提醒 E。 |
+
+开启本地 Ollama 后，程序会读取待提醒帖子的可见正文，整理租金、入住时间和租期截止日期等信息。每条提醒都带有原帖链接。实现细节见[技术文档](docs/TECHNICAL.md)。
+
 ## 配置
 
 编辑项目根目录的 `config.json` 后重新启动：
 
 | 配置项 | 说明 |
 | --- | --- |
-| `keywords` | 搜索关键词列表；V1.0 验收建议只保留一个关键词。 |
+| `keywords` | 启动时直接回车所用的默认关键词列表。 |
 | `minutes` | 每轮完成后的最短等待分钟数，必须大于等于 1。 |
 | `minutes_max` | 每轮完成后的最长等待分钟数，必须大于等于 `minutes`。 |
 | `exclude` | 标题包含这些词的帖子会被排除。 |

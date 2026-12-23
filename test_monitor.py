@@ -5,6 +5,45 @@ from unittest.mock import patch
 from monitor import *
 
 class Local(unittest.TestCase):
+    def test_startup_keyword_uses_entered_city_and_listing_terms(self):
+        from urllib.parse import parse_qs
+        for query in ('LA 转租', '丹佛转租', '亚特兰大出租', 'London 1B1B for rent'):
+            with self.subTest(query=query), patch('builtins.input', return_value=f'  {query}  '):
+                defaults = ['湾区转租']
+                self.assertEqual(select_keywords(defaults), [query])
+                self.assertEqual(defaults, ['湾区转租'])
+                for region in ('cn', 'overseas'):
+                    adapter = create_site_adapter(region)
+                    self.assertEqual(parse_qs(urlsplit(adapter.search_url(query)).query)['keyword'], [query])
+
+    def test_startup_keyword_preserves_defaults_or_requires_input(self):
+        with patch('builtins.input', return_value='  '):
+            self.assertEqual(select_keywords(['湾区转租', 'LA出租']), ['湾区转租', 'LA出租'])
+        with patch('builtins.input', side_effect=['', '丹佛出租']):
+            self.assertEqual(select_keywords([]), ['丹佛出租'])
+
+    def test_main_uses_session_keyword_for_search(self):
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_path = root / 'config.json'
+            config = {'keywords': ['湾区转租'], 'minutes': 5, 'budget': 2000, 'exclude': []}
+            config_path.write_text(json.dumps(config), encoding='utf-8')
+            with (
+                patch('monitor.ROOT', root),
+                patch('monitor.DATA', root),
+                patch('monitor.configure_logging'),
+                patch('monitor.sqlite3.connect', return_value=db),
+                patch('monitor.sync_playwright'),
+                patch('monitor.MonitorFacade.scan', side_effect=KeyboardInterrupt) as scan_page,
+                patch('builtins.input', side_effect=['2', '丹佛出租', '', '']),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                main()
+            self.assertEqual(scan_page.call_args.args[1], '丹佛出租')
+            self.assertEqual(json.loads(config_path.read_text(encoding='utf-8')), config)
+
     def test_mask_bark_key(self):
         self.assertEqual(mask_bark_key('abcdefghijk'), 'abc...hijk (11 chars)')
         self.assertEqual(mask_bark_key('12345678'), '123...5678 (8 chars)')

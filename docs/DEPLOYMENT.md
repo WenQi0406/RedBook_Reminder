@@ -8,7 +8,7 @@ This guide is written in English first for GitHub users. The Chinese reference f
 2. Double-click `setup.cmd` from the project root.
 3. The script creates `.venv`, installs the Python dependencies and Playwright Chromium, then installs and starts Ollama through the official Windows installer.
 4. Choose whether to download the default `gemma3:4b` model. The model download is optional because it can be large.
-5. Start the monitor with `start.cmd`.
+5. Start the monitor with `start.cmd`, choose the account region, and enter a rental search term or press Enter for the defaults.
 
 The setup script never asks for or stores a Bark key, cookie, password, API key, or verification code. AI analysis remains disabled until `analysis.enabled` is explicitly set to `true` in `config.json`.
 
@@ -73,7 +73,7 @@ Restart `start.cmd`. The monitor sends the title and available visible post body
 2. 在项目根目录双击 `setup.cmd`。
 3. 脚本会创建 `.venv`、安装 Python 依赖和 Playwright Chromium，然后通过 Ollama 官方 Windows 安装脚本安装并启动 Ollama。
 4. 选择是否现在下载默认模型 `gemma3:4b`。模型文件可能较大，因此下载是可选的。
-5. 使用 `start.cmd` 启动监控。
+5. 使用 `start.cmd` 启动监控，选择账号区域后输入本次租房搜索词，或直接回车使用默认配置。
 
 安装脚本不会询问或保存 Bark Key、Cookie、密码、API Key 或验证码。只有手动把 `config.json` 中的 `analysis.enabled` 改为 `true` 后，才会启用 AI 分析。
 
