@@ -1,4 +1,5 @@
 import json
+import os
 import unittest
 from unittest.mock import patch
 
@@ -7,6 +8,31 @@ from analysis import (
     OllamaAnalysisProvider,
     OpenAICompatibleAnalysisProvider,
     create_analysis_provider,
+)
+
+
+SYNTHETIC_LISTINGS = (
+    {
+        'title': 'Sunnyvale private room $1,950/month. Cats allowed. Full kitchen and stove available. Washer/dryer in unit.',
+        'rent_amount': 1950,
+        'pets': 'allowed',
+        'cooking': 'allowed',
+        'laundry': 'in_unit',
+    },
+    {
+        'title': 'San Jose furnished room $2,400/month. No pets. Kitchen use is not allowed. Laundry is shared.',
+        'rent_amount': 2400,
+        'pets': 'not_allowed',
+        'cooking': 'not_allowed',
+        'laundry': 'shared',
+    },
+    {
+        'title': 'Cupertino room $1,800/month. Small dog considered with approval. Cooking allowed only with host approval. Laundry details not provided.',
+        'rent_amount': 1800,
+        'pets': 'conditional',
+        'cooking': 'conditional',
+        'laundry': 'unknown',
+    },
 )
 
 
@@ -25,6 +51,13 @@ class Response:
 
 
 class AnalysisTests(unittest.TestCase):
+    def test_synthetic_listing_expectations_use_supported_statuses(self):
+        self.assertEqual([item['rent_amount'] for item in SYNTHETIC_LISTINGS], [1950, 2400, 1800])
+        for item in SYNTHETIC_LISTINGS:
+            self.assertIn(item['pets'], {'allowed', 'not_allowed', 'conditional', 'unknown'})
+            self.assertIn(item['cooking'], {'allowed', 'not_allowed', 'conditional', 'unknown'})
+            self.assertIn(item['laundry'], {'in_unit', 'shared', 'none', 'unknown'})
+
     def test_analysis_result_normalizes_unknown_values(self):
         result = AnalysisResult.from_payload({
             'rent': {'amount': '2000', 'currency': 'EUR', 'period': 'monthly', 'status': 'explicit', 'evidence': 1},
@@ -35,6 +68,18 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual(result.pets_status, 'unknown')
         self.assertIn('租金待核实', result.summary(2000))
 
+    def test_provider_rejects_partial_rent_amount_from_model_evidence(self):
+        response_payload = {'response': json.dumps({
+            'rent': {'amount': 400, 'currency': 'USD', 'period': 'monthly', 'status': 'explicit', 'evidence': '400/month'},
+            'pets': {'status': 'unknown', 'evidence': ''},
+            'cooking': {'status': 'unknown', 'evidence': ''},
+            'laundry': {'status': 'unknown', 'evidence': ''},
+        })}
+        with patch('analysis.urlopen', return_value=Response(response_payload)):
+            result = OllamaAnalysisProvider(model='local-test').analyze('San Jose room $2,400/month')
+        self.assertEqual(result.rent_status, 'unknown')
+        self.assertIsNone(result.rent_amount)
+
     def test_ollama_provider_requests_json_schema(self):
         response_payload = {'response': json.dumps({
             'rent': {'amount': 2000, 'currency': 'USD', 'period': 'monthly', 'status': 'explicit', 'evidence': '$2,000'},
@@ -43,7 +88,7 @@ class AnalysisTests(unittest.TestCase):
             'laundry': {'status': 'in_unit', 'evidence': 'washer/dryer in unit'},
         })}
         with patch('analysis.urlopen', return_value=Response(response_payload)) as open_url:
-            result = OllamaAnalysisProvider(model='local-test').analyze('Sunnyvale $2,000')
+            result = OllamaAnalysisProvider(model='local-test').analyze('Sunnyvale $2,000; washer/dryer in unit')
         request = open_url.call_args.args[0]
         body = json.loads(request.data.decode('utf-8'))
         self.assertEqual(request.full_url, 'http://127.0.0.1:11434/api/generate')
@@ -63,7 +108,7 @@ class AnalysisTests(unittest.TestCase):
         with patch('analysis.urlopen', return_value=Response(response_payload)) as open_url:
             result = OpenAICompatibleAnalysisProvider(
                 'http://provider.test', 'model-x', api_key_env='TEST_ANALYSIS_KEY'
-            ).analyze('listing')
+            ).analyze('listing with shared laundry')
         request = open_url.call_args.args[0]
         self.assertEqual(request.full_url, 'http://provider.test/v1/chat/completions')
         self.assertEqual(result.laundry_status, 'shared')
@@ -73,6 +118,19 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual(create_analysis_provider({'enabled': True, 'provider': 'ollama'}).provider_name, 'ollama')
         with self.assertRaises(ValueError):
             create_analysis_provider({'enabled': True, 'provider': 'not-supported'})
+
+    @unittest.skipUnless(os.getenv('BAYRENT_RUN_OLLAMA_TEST') == '1', 'set BAYRENT_RUN_OLLAMA_TEST=1 for local model test')
+    def test_local_ollama_classifies_synthetic_listings(self):
+        provider = OllamaAnalysisProvider(model=os.getenv('BAYRENT_OLLAMA_MODEL', 'gemma3:4b'), timeout=180)
+        for listing in SYNTHETIC_LISTINGS:
+            with self.subTest(title=listing['title']):
+                result = provider.analyze(listing['title'])
+                self.assertEqual(result.rent_status, 'explicit')
+                self.assertEqual(result.rent_amount, listing['rent_amount'])
+                self.assertEqual(result.pets_status, listing['pets'])
+                self.assertEqual(result.cooking_status, listing['cooking'])
+                self.assertEqual(result.laundry_status, listing['laundry'])
+                self.assertTrue(result.rent_evidence or result.pets_evidence or result.cooking_evidence)
 
 
 if __name__ == '__main__':

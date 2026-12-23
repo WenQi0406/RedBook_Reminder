@@ -1,7 +1,7 @@
 import json
 import os
 from abc import ABC, abstractmethod
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from urllib.request import Request, urlopen
 
 
@@ -55,6 +55,58 @@ _LAUNDRY_STATUSES = {'in_unit', 'shared', 'none', UNKNOWN}
 
 def _text(value):
     return value.strip() if isinstance(value, str) else ''
+
+
+def _normalized_text(value):
+    return ' '.join(_text(value).split()).casefold()
+
+
+def _contains_complete_amount(source, amount):
+    if not isinstance(amount, int) or amount < 0:
+        return False
+    candidates = (str(amount), f'{amount:,}')
+    numeric_chars = set('0123456789,.')
+    for candidate in candidates:
+        start = source.find(candidate)
+        while start >= 0:
+            before = source[start - 1] if start else ''
+            end = start + len(candidate)
+            after = source[end] if end < len(source) else ''
+            if before not in numeric_chars and after not in numeric_chars:
+                return True
+            start = source.find(candidate, start + 1)
+    return False
+
+
+def _validate_result_evidence(result, title, content):
+    source = _normalized_text(f'{title} {content}')
+
+    if result.rent_status == 'explicit':
+        rent_evidence = _normalized_text(result.rent_evidence)
+        if (
+            not rent_evidence
+            or rent_evidence not in source
+            or not _contains_complete_amount(source, result.rent_amount)
+        ):
+            result = replace(
+                result,
+                rent_amount=None,
+                rent_currency=UNKNOWN,
+                rent_period=UNKNOWN,
+                rent_status=UNKNOWN,
+                rent_evidence='',
+            )
+
+    for status_field, evidence_field in (
+        ('pets_status', 'pets_evidence'),
+        ('cooking_status', 'cooking_evidence'),
+        ('laundry_status', 'laundry_evidence'),
+    ):
+        status = getattr(result, status_field)
+        evidence = _normalized_text(getattr(result, evidence_field))
+        if status != UNKNOWN and (not evidence or evidence not in source):
+            result = replace(result, **{status_field: UNKNOWN, evidence_field: ''})
+    return result
 
 
 def _section(payload, name):
@@ -152,7 +204,15 @@ def build_analysis_prompt(title, content=''):
     return (
         'Analyze the rental listing using only explicit evidence in the supplied text. '
         'Do not infer or guess. Return JSON matching the provided schema. Use unknown and an empty evidence string '
-        'when the text does not support a conclusion.\n\n'
+        'when the text does not support a conclusion. Copy numeric rent amounts exactly as written: '
+        'for example, "$1,950/month" means amount 1950, currency USD, period monthly, status explicit, '
+        'and evidence "$1,950/month". Never drop digits, divide the amount, or convert the currency. '
+        'Set rent.status to explicit only when a complete amount is directly stated. '
+        'For pets, cooking, and laundry, use conditional when the text says approval or another condition is required. '
+        'Examples: "Cats allowed" is pets allowed; "No pets" is pets not_allowed; "with approval" is conditional; '
+        '"Full kitchen and stove available" is cooking allowed; "Kitchen use is not allowed" is cooking not_allowed; '
+        '"Washer/dryer in unit" is laundry in_unit; "Laundry is shared" is laundry shared. '
+        'Copy a short exact supporting phrase into evidence for every non-unknown value.\n\n'
         f'TITLE:\n{title.strip()}\n\nCONTENT:\n{content.strip()}'
     )
 
@@ -184,7 +244,9 @@ class OllamaAnalysisProvider(AnalysisProvider):
         content_json = response_payload.get('response', '')
         if not isinstance(content_json, str) or not content_json.strip():
             raise ValueError('Ollama 返回为空，无法完成帖子分析')
-        return AnalysisResult.from_payload(json.loads(content_json))
+        return _validate_result_evidence(
+            AnalysisResult.from_payload(json.loads(content_json)), title, content
+        )
 
 
 class OpenAICompatibleAnalysisProvider(AnalysisProvider):
@@ -219,7 +281,9 @@ class OpenAICompatibleAnalysisProvider(AnalysisProvider):
             content_json = response_payload['choices'][0]['message']['content']
         except (KeyError, IndexError, TypeError) as exc:
             raise ValueError('兼容 OpenAI API 返回格式无效') from exc
-        return AnalysisResult.from_payload(json.loads(content_json))
+        return _validate_result_evidence(
+            AnalysisResult.from_payload(json.loads(content_json)), title, content
+        )
 
 
 def create_analysis_provider(config):

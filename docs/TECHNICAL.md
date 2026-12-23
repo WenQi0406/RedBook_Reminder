@@ -112,7 +112,7 @@ Desktop notification uses Windows `winsound.MessageBeep()` and terminal output. 
 
 The user may enter a Bark Device Key or a complete push URL. The key stays in the current process only: it is not written to configuration or logs and is not committed to Git. A test notification is sent before normal monitoring continues. Post notifications contain the public post URL without search-process query parameters.
 
-The V2.0 analysis layer in `analysis.py` sends the title to a selected `AnalysisProvider`. `OllamaAnalysisProvider` uses the local `/api/generate` endpoint and a JSON schema for rent, pets, cooking, and laundry fields. `AnalysisResult` normalizes unsupported or missing values to `unknown`, keeps evidence text, and produces a conservative notification summary. Results are cached by note ID, provider, and model in `note_analysis`. `OpenAICompatibleAnalysisProvider` is an extension point and is not called unless explicitly enabled.
+The V2.0 analysis layer in `analysis.py` sends the title to a selected `AnalysisProvider`. `OllamaAnalysisProvider` uses the local `/api/generate` endpoint and a JSON schema for rent, pets, cooking, and laundry fields. `AnalysisResult` normalizes unsupported or missing values to `unknown`, keeps evidence text, and produces a conservative notification summary. Provider output is checked against the supplied title: evidence must exist in the title, and a rent amount must be present as a complete number; otherwise the field is downgraded to `unknown`. Results are cached by note ID, provider, and model in `note_analysis`. `OpenAICompatibleAnalysisProvider` is an extension point and is not called unless explicitly enabled.
 
 ## 7. Logging and recovery
 
@@ -161,7 +161,12 @@ Run the full test suite:
 
 Or run `test.cmd`.
 
-The current suite covers region URLs and adapter creation, Overseas locale-prefixed links, “Latest” selected-state checks, transparent-node filtering, cross-keyword/account ID deduplication, silent baselines, pending delivery, Bark failure handling, log severity, the 200-record error-log limit, domestic URL normalization recovery, cross-site redirect protection, and synthetic HTML browser interactions.
+The current suite covers region URLs and adapter creation, Overseas locale-prefixed links, “Latest” selected-state checks, transparent-node filtering, cross-keyword/account ID deduplication, silent baselines, pending delivery, Bark failure handling, log severity, the 200-record error-log limit, domestic URL normalization recovery, cross-site redirect protection, synthetic HTML browser interactions, provider request formats, evidence safety, and deployment scripts. The real Ollama integration test is opt-in because it downloads/runs a local model:
+
+```powershell
+$env:BAYRENT_RUN_OLLAMA_TEST = "1"
+.venv\Scripts\python.exe -m unittest -v test_analysis.AnalysisTests.test_local_ollama_classifies_synthetic_listings
+```
 
 The release source of truth is [docs/ACCEPTANCE.md](ACCEPTANCE.md). Passing simulated tests does not mean Bark device delivery, three continuous rounds, or every real-new-post acceptance item has passed.
 
@@ -237,11 +242,11 @@ V1.0 基线聚焦单关键词监控、确认“最新”排序、首次静默建
 
 `config.json` 的 `keywords` 配置搜索词，`minutes` 和 `minutes_max` 配置成功轮次后的随机等待范围，`budget` 用于预算判断，`exclude` 配置排除词，`latest_required` 控制是否强制确认最新排序，`analysis` 配置可选的本地/兼容 API 分析 Provider。默认范围为 5–20 分钟，用于限速而不是规避检测。修改后需要重启 `start.cmd`。
 
-启用 AI 后，默认通过本地 Ollama `/api/generate` 发送标题并要求 JSON Schema 输出；结果按帖子 ID、Provider 和模型缓存到 `note_analysis`。`AnalysisResult` 会把缺失或不支持的值规范化为 `unknown`，并保留证据片段。未明确启用时不会调用任何外部 API。
+启用 AI 后，默认通过本地 Ollama `/api/generate` 发送标题并要求 JSON Schema 输出；结果按帖子 ID、Provider 和模型缓存到 `note_analysis`。`AnalysisResult` 会把缺失或不支持的值规范化为 `unknown`，并保留证据片段。Provider 还会核对证据是否出现在标题中，以及租金金额是否完整；不满足时降级为“未知”。未明确启用时不会调用任何外部 API。
 
 ## 9. 测试与验收
 
-运行 `.venv\\Scripts\\python.exe -m unittest -v test_monitor.py` 或 `test.cmd`。当前测试覆盖区域 URL、海外路径、最新状态、透明节点、ID 去重、静默建档、通知队列、日志等级、错误日志上限、国内 URL 规范化恢复、跨站点保护和合成 HTML 浏览器交互。
+运行 `.venv\\Scripts\\python.exe -m unittest discover -p "test*.py" -v` 或 `test.cmd`。当前测试覆盖区域 URL、海外路径、最新状态、透明节点、ID 去重、静默建档、通知队列、日志等级、错误日志上限、国内 URL 规范化恢复、跨站点保护、合成 HTML 浏览器交互、Provider 请求格式、证据安全和部署脚本。真实 Ollama 测试需要显式设置 `BAYRENT_RUN_OLLAMA_TEST=1`。
 
 发布依据以 [docs/ACCEPTANCE.md](ACCEPTANCE.md) 为准。模拟测试通过不等于 Bark 真机、连续三轮或真实新增帖子全部验收通过。
 

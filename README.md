@@ -85,7 +85,14 @@ Bark input accepts a Device Key or a complete push URL. It is not an Apple APNs 
 
 V2.0 uses a provider interface. The first provider is local Ollama, configured under `analysis` in `config.json`. It analyzes explicit evidence for rent, pets, cooking, and laundry, then stores a structured result by note ID. Missing evidence is returned as `unknown`; the model is not allowed to invent facts.
 
-AI analysis is disabled by default. After installing Ollama and a local model, set `analysis.enabled` to `true`. The `openai_compatible` provider is reserved for future local or external APIs; API keys are read from an environment variable and are never stored in the repository.
+AI analysis is disabled by default. After installing Ollama and a local model, set `analysis.enabled` to `true`. The provider validates returned evidence against the supplied title and downgrades unsupported or incomplete values to `unknown`. The `openai_compatible` provider is reserved for future local or external APIs; API keys are read from an environment variable and are never stored in the repository.
+
+The opt-in local integration test uses three synthetic rental listings and calls the real Ollama model:
+
+```powershell
+$env:BAYRENT_RUN_OLLAMA_TEST = "1"
+.venv\Scripts\python.exe -m unittest -v test_analysis.AnalysisTests.test_local_ollama_classifies_synthetic_listings
+```
 
 ## Recovery and logging
 
@@ -207,7 +214,14 @@ Bark 输入使用 Device Key 或完整推送网址，不是 Apple APNs Device To
 
 V2.0 使用可扩展的 Provider 接口，第一种 Provider 是本地 Ollama。它会分析租金、宠物、做饭和洗衣条件，并按帖子 ID 缓存结构化结果。没有证据时返回“未知”，不允许模型自行补全事实。
 
-AI 分析默认关闭。安装 Ollama 和本地模型后，将 `analysis.enabled` 改为 `true`。`openai_compatible` Provider 为未来本地兼容服务或外部 API 预留；API Key 只从环境变量读取，不写入仓库。
+AI 分析默认关闭。安装 Ollama 和本地模型后，将 `analysis.enabled` 改为 `true`。Provider 会把模型返回的证据与帖子标题核对，金额不完整或证据不存在时降级为“未知”。`openai_compatible` Provider 为未来本地兼容服务或外部 API 预留；API Key 只从环境变量读取，不写入仓库。
+
+可选的本地真实模型测试使用 3 条合成租房信息，不使用真实帖子：
+
+```powershell
+$env:BAYRENT_RUN_OLLAMA_TEST = "1"
+.venv\Scripts\python.exe -m unittest -v test_analysis.AnalysisTests.test_local_ollama_classifies_synthetic_listings
+```
 
 ## 自动恢复与日志
 

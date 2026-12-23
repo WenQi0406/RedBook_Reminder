@@ -44,7 +44,7 @@
 - [x] 预留 `OpenAICompatibleAnalysisProvider`，支持未来接入其他本地兼容服务或外部 API。
 - [x] AI 结果按帖子 ID、Provider 和模型缓存，缺少证据时返回 `unknown`，不使用规则猜测。
 - [x] 新增 `setup.cmd` 和 `setup_ollama.ps1`，为 GitHub 下载者准备 Python、Playwright/Chromium 和本地 Ollama；模型下载保持可选。
-- [ ] 在用户本机安装并选择一个 Ollama 模型，完成真实租金/宠物/做饭/洗衣分析验收。
+- [x] 在用户本机安装并选择 `gemma3:4b` Ollama 模型，使用 3 条合成租房信息完成真实租金/宠物/做饭/洗衣分析验收。
 - [ ] 验证 AI 摘要展示和模型不可用时的人工查看体验。
 
 ## 2026-12-21 · 海外账号区域适配

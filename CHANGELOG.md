@@ -36,3 +36,5 @@
 - 增加 `setup.cmd` Windows 一键部署脚本：创建虚拟环境、安装 Playwright/Chromium，并调用官方 Ollama 安装脚本。
 - 增加 `setup_ollama.ps1`：支持启动本地 Ollama 服务和按需下载 `gemma3:4b`，不保存任何密钥。
 - 增加双语部署文档 `docs/DEPLOYMENT.md` 和部署脚本契约测试；`test.cmd` 现在运行全部 `test*.py` 测试。
+- 加强本地模型提示词，增加模型证据与原文校验；金额缺失、截断或证据不在标题中时自动降级为 `unknown`。
+- 在 `test_analysis.py` 增加 3 条合成租房信息的真实 Ollama 测试。用户本机已安装 `gemma3:4b`，模型测试通过，覆盖租金、宠物、做饭和洗衣字段。
