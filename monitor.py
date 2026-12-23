@@ -1,8 +1,8 @@
-import json, os, random, re, sqlite3, time, logging
+import json, os, random, re, socket, sqlite3, time, logging
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 from urllib.request import Request, urlopen
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from datetime import datetime
 from playwright.sync_api import TimeoutError as BrowserTimeout, sync_playwright
 from analysis import AnalysisResult, create_analysis_provider
@@ -214,11 +214,24 @@ def select_region():
             return region
         print('请输入 1 或 2')
 
-def notify(key, title, body, url='', level=logging.INFO):
+class BarkRetryableError(Exception):
+    pass
+
+
+class BarkUncertainError(Exception):
+    pass
+
+
+def announce(title, body, url, level):
     say(f'{title} | {body} {url}', level)
     if os.name == 'nt':
         import winsound
         winsound.MessageBeep()
+
+
+def notify(key, title, body, url='', level=logging.INFO, *, queued=False):
+    if not queued or not key:
+        announce(title, body, url, level)
     if not key:
         return True
     payload = dict(device_key=key, title=title, body=body, group='BayRent')
@@ -228,13 +241,34 @@ def notify(key, title, body, url='', level=logging.INFO):
         req = Request('https://api.day.app/push', json.dumps(payload).encode(),
                       {'Content-Type':'application/json'})
         with urlopen(req, timeout=10) as resp:
-            if json.load(resp).get('code') == 200:
-                return True
+            code = json.load(resp).get('code')
     except HTTPError as err:
-        log_error(f'Bark 请求失败 HTTP {err.code}，请检查 Device Key')
+        code = err.code
+    except URLError as err:
+        reason = type(err.reason).__name__
+        if queued and isinstance(err.reason, (ConnectionRefusedError, socket.gaierror)):
+            raise BarkRetryableError(f'Bark 连接未建立（{reason}）') from err
+        if queued:
+            raise BarkUncertainError(f'Bark 送达结果未知（{reason}）') from err
+        log_error(f'Bark 请求异常 {reason}')
+        return False
     except Exception as err:
-        log_error('Bark 请求异常 ' + type(err).__name__)
-    log_error('Bark 未确认送达，请查看本地记录')
+        reason = type(err).__name__
+        if queued:
+            raise BarkUncertainError(f'Bark 送达结果未知（{reason}）') from err
+        log_error(f'Bark 请求异常 {reason}')
+        return False
+    if code == 200:
+        if queued:
+            announce(title, body, url, level)
+        return True
+    if queued and code == 429:
+        # The service rate-limited this request. Let its operator decide when to resume.
+        log_error('Bark 请求受限（429），当前记录已保留')
+        return False
+    if queued and (type(code) is not int or not 400 <= code < 500 or code == 408):
+        raise BarkUncertainError('Bark 未返回明确的送达或拒绝结果')
+    log_error(f'Bark 拒绝请求（状态 {code if type(code) is int else "未知"}）')
     return False
 
 def init(db):
@@ -289,7 +323,7 @@ def record(db, cfg, q, rows, base=BASE):
 
 def analyze_note(db, provider, ident, title, load_body=None):
     if provider is None:
-        return AnalysisResult()
+        return None
     cached = db.execute(
         'SELECT provider, model, result FROM note_analysis WHERE note_id=?', (ident,)
     ).fetchone()
@@ -300,12 +334,19 @@ def analyze_note(db, provider, ident, title, load_body=None):
                 return result
         except (TypeError, ValueError, json.JSONDecodeError):
             pass
+    check_available = getattr(provider, 'check_available', None)
+    if check_available:
+        try:
+            check_available()
+        except (OSError, URLError) as err:
+            say('AI 服务不可用，使用标题和原帖链接 | ' + type(err).__name__, logging.WARNING)
+            return None
     content = load_body() if load_body else ''
     try:
         result = provider.analyze(title, content) if content else provider.analyze(title)
     except Exception as err:
         log_error('AI 分析失败 | ' + type(err).__name__)
-        return AnalysisResult()
+        return None
     if load_body and not content:
         return result
     payload = result.to_dict()
@@ -321,17 +362,45 @@ def analyze_note(db, provider, ident, title, load_body=None):
     return result
 
 
+def send_queued_note(db, ident, key, title, body, url):
+    for attempt in range(len(RETRY_DELAYS) + 1):
+        with db:
+            claimed = db.execute(
+                "UPDATE notes SET status='sending' WHERE id=? AND status='pending'", (ident,)
+            ).rowcount
+        if not claimed:
+            return True
+        try:
+            sent = notify(key, title, body, url, queued=True)
+        except BarkRetryableError as err:
+            with db:
+                db.execute("UPDATE notes SET status='pending' WHERE id=?", (ident,))
+            if attempt == len(RETRY_DELAYS):
+                return False
+            delay = RETRY_DELAYS[attempt]
+            say(f'{err}，{delay} 秒后重试 | {ident}', logging.WARNING)
+            time.sleep(delay)
+            continue
+        except BarkUncertainError as err:
+            with db:
+                db.execute("UPDATE notes SET status='uncertain' WHERE id=?", (ident,))
+            log_error(f'{err}，请在手机上核对 | {url}')
+            return True
+        with db:
+            db.execute("UPDATE notes SET status=? WHERE id=?", ('sent' if sent else 'pending', ident))
+        return sent
+
+
 def deliver(db, key, cfg, provider=None, *, load_body=None):
     for ident,q,title,url in db.execute("SELECT id,q,title,url FROM notes WHERE status='pending' ORDER BY rowid").fetchall():
         url = post_detail_url(url)
         loader = None
         if load_body and getattr(provider, 'supports_post_body', False):
             loader = lambda: load_body(url)
-        hint = analyze_note(db, provider, ident, title, loader).summary(cfg['budget'])
-        if not notify(key, '新发现 · '+q, title+' | '+hint, url):
+        result = analyze_note(db, provider, ident, title, loader)
+        body = title if result is None else title + ' | ' + result.summary(cfg['budget'])
+        if not send_queued_note(db, ident, key, '新发现 · '+q, body, url):
             return False
-        with db:
-            db.execute("UPDATE notes SET status='sent' WHERE id=?",(ident,))
     return True
 
 def guard(page):
@@ -645,6 +714,9 @@ def main():
     db = sqlite3.connect(DATA / 'history.db')
     init(db)
     merge_legacy_history(db, DATA / 'history-overseas.db')
+    unconfirmed = db.execute("SELECT COUNT(*) FROM notes WHERE status IN ('sending','uncertain')").fetchone()[0]
+    if unconfirmed:
+        say(f'有 {unconfirmed} 条 Bark 提醒的送达状态待核对，详情见日志', logging.WARNING)
     analysis_provider = create_analysis_provider(cfg.get('analysis'))
     if analysis_provider:
         say(f'内容分析已启用 | Provider {analysis_provider.provider_name} | 模型 {analysis_provider.model_name}')

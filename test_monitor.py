@@ -322,6 +322,87 @@ class Local(unittest.TestCase):
         self.assertEqual(notify_post.call_args.args[3], url)
         self.assertEqual(provider.analyze.call_count, 2)
 
+    def test_ollama_offline_delivers_title_and_link_without_opening_post(self):
+        from unittest.mock import Mock
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        init(db)
+        cfg = {'exclude': [], 'budget': 2000}
+        record(db, cfg, 'test', [])
+        title = 'Synthetic studio listing'
+        record(db, cfg, 'test', [('a' * 24, title)])
+        load_body = Mock()
+        provider = create_analysis_provider({'enabled': True, 'provider': 'ollama'})
+        with patch('analysis.urlopen', side_effect=ConnectionRefusedError), patch(
+            'monitor.notify', return_value=True
+        ) as notify_post:
+            self.assertTrue(deliver(db, '', cfg, provider, load_body=load_body))
+        self.assertEqual(notify_post.call_args.args[2:], (title, BASE + '/explore/' + 'a' * 24))
+        load_body.assert_not_called()
+        self.assertEqual(db.execute('SELECT status FROM notes').fetchone()[0], 'sent')
+        self.assertEqual(db.execute('SELECT COUNT(*) FROM note_analysis').fetchone()[0], 0)
+
+    def test_bark_retries_refused_connection_without_repeating_sent_posts(self):
+        from io import BytesIO
+        from urllib.error import URLError
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        init(db)
+        cfg = {'exclude': [], 'budget': 2000}
+        record(db, cfg, 'test', [])
+        record(db, cfg, 'test', [('a' * 24, 'First listing'), ('b' * 24, 'Second listing')])
+        replies = [
+            BytesIO(b'{"code":200}'),
+            URLError(ConnectionRefusedError()),
+            BytesIO(b'{"code":200}'),
+        ]
+        with patch('monitor.urlopen', side_effect=replies) as request, patch(
+            'monitor.time.sleep'
+        ) as sleep, patch('monitor.announce'):
+            self.assertTrue(deliver(db, 'fake', cfg))
+            self.assertTrue(deliver(db, 'fake', cfg))
+        sleep.assert_called_once_with(30)
+        urls = [json.loads(call.args[0].data)['url'] for call in request.call_args_list]
+        self.assertEqual(urls, [BASE + '/explore/' + char * 24 for char in 'abb'])
+        self.assertEqual(db.execute('SELECT status FROM notes ORDER BY id').fetchall(), [('sent',), ('sent',)])
+
+    def test_bark_timeout_is_not_resent_after_reopening_database(self):
+        cfg = {'exclude': [], 'budget': 2000}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'test-history.db'
+            db = sqlite3.connect(path)
+            init(db)
+            record(db, cfg, 'test', [])
+            record(db, cfg, 'test', [('a' * 24, 'Synthetic listing')])
+            with patch('monitor.urlopen', side_effect=TimeoutError) as request, patch('monitor.announce'):
+                self.assertTrue(deliver(db, 'fake', cfg))
+                db.close()
+                db = sqlite3.connect(path)
+                self.assertTrue(deliver(db, 'fake', cfg))
+                request.assert_called_once()
+                self.assertEqual(db.execute('SELECT status FROM notes').fetchone()[0], 'uncertain')
+                db.close()
+
+    def test_bark_exhausted_retries_keep_note_pending(self):
+        from io import BytesIO
+        from urllib.error import URLError
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        init(db)
+        cfg = {'exclude': [], 'budget': 2000}
+        record(db, cfg, 'test', [])
+        record(db, cfg, 'test', [('a' * 24, 'Synthetic listing')])
+        with patch('monitor.urlopen', side_effect=URLError(ConnectionRefusedError())) as request, patch(
+            'monitor.time.sleep'
+        ) as sleep:
+            self.assertFalse(deliver(db, 'fake', cfg))
+        self.assertEqual(request.call_count, 4)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [30, 60, 120])
+        self.assertEqual(db.execute('SELECT status FROM notes').fetchone()[0], 'pending')
+        with patch('monitor.urlopen', return_value=BytesIO(b'{"code":200}')), patch('monitor.announce'):
+            self.assertTrue(deliver(db, 'fake', cfg))
+        self.assertEqual(db.execute('SELECT status FROM notes').fetchone()[0], 'sent')
+
     def test_id_dedup_across_accounts(self):
         db = sqlite3.connect(':memory:')
         init(db)

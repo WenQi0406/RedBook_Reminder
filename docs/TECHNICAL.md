@@ -139,9 +139,11 @@ The user may enter a Bark Device Key or a complete push URL. The key stays in th
 1. At the start of a round, BayRent tries any pending notifications. For each keyword, it then verifies “Latest” under the default configuration, reads the loaded cards, and saves the new IDs, titles, and links to SQLite.
 2. BayRent processes pending posts in insertion order after each keyword scan. With local Ollama enabled and no usable cache, it opens an individual post in a separate tab within the existing session. The search tab stays open. Overseas posts use the search-result detail route.
 3. BayRent reads the visible body, closes the detail tab, and submits the title and body to local Ollama. The model returns structured fields and evidence. When the body cannot be read, BayRent logs a warning and analyzes the title. Login and access barriers pause monitoring.
-4. BayRent sends each summary and public link as soon as that post is ready. Success marks the post `sent`. A push failure leaves it `pending` and stops the current delivery pass. A matching cached analysis can be reused on retry.
+4. BayRent sends each summary and public link as soon as that post is ready. Success marks the post `sent`. An exhausted retry or explicit rejection leaves it `pending` and stops the current delivery pass. A matching cached analysis can be reused on a later pass.
 
 The Ollama JSON schema separates housing layout, building type, and rental arrangement. Evidence is checked against the supplied text, and rent amounts must appear as complete numbers in their evidence. Missing or unsupported fields are marked `unknown`. The optional OpenAI-compatible provider receives the title. Bark receives the post title, keyword, public link, and summary when enabled.
+
+Before loading the body for a fresh Ollama analysis, BayRent checks the local service with a two-second timeout. An unavailable service or failed analysis leaves the title and original link available for delivery. For Bark, the database records `sending` before each attempt. A connection refusal or DNS failure returns the record to `pending` and starts a bounded retry. An explicit rejection remains `pending` for manual retry. A timeout with unknown delivery becomes `uncertain`. On restart, both `sending` and `uncertain` stay out of the automatic send queue.
 
 ## 7. Logging and recovery
 
@@ -156,7 +158,7 @@ Logs are stored in the project-local `log` directory:
 | `WARNING` | automatic backoff retries, page diagnostics, domestic URL normalization recovery |
 | `ERROR` | monitor pauses, closed browser, login/verification failures, Bark failures |
 
-After each successful round, the monitor waits a random whole number of minutes between `minutes` and `minutes_max`. The default project configuration is 5–20 minutes. This is conservative rate limiting to avoid a rigid polling schedule and unnecessary load; it is not a stealth or access-control bypass. Temporary errors still use 30/60/120-second backoff, up to three attempts. Login failures, verification, access restrictions, and push failures require manual handling. A failed round does not create history records, preventing an error page from polluting the deduplication baseline.
+After each successful round, the monitor waits a random whole number of minutes between `minutes` and `minutes_max`, with a default range of 5–20 minutes. Temporary search or page-load errors use 30/60/120-second backoff. Login failures, verification, access restrictions, and Bark failures that remain unresolved after the eligible retries require manual handling. An unsuccessful scan leaves the deduplication baseline intact. A notification failure preserves records that the scan already saved.
 
 ## 8. Configuration
 
@@ -278,16 +280,18 @@ V1.0 基线聚焦单关键词监控、确认“最新”排序、首次静默建
 
 ### 6.1 搜索、正文读取和逐条提醒
 
+需要调用本地模型时，程序先用两秒超时检查 Ollama。服务不可用或分析失败时，仍可发送标题和原帖链接。每次尝试 Bark 前先写入 `sending`。连接被拒绝或 DNS 解析失败会回到 `pending` 并退避重试。服务器明确拒绝的请求保留在 `pending`，等待人工重试。送达结果未知时标记 `uncertain`。重启后，`sending` 和 `uncertain` 都留待人工核对。
+
 1. 每轮先处理上轮遗留的待提醒记录。随后按关键词扫描，默认验证“最新”已选中，再把当前加载的卡片 ID、标题和链接写入数据库。
 2. 每个关键词扫描后，按入队顺序处理待提醒帖子。启用本地 Ollama 且没有可复用的缓存时，使用当前登录会话的新标签页打开一条帖子，保留原搜索页。海外版使用搜索卡片的详情路由。
 3. 读取可见正文后关闭详情标签页，将标题和正文交给本地模型整理。读不到正文时记录警告并使用标题，遇到登录、验证或访问限制时暂停。
-4. 当前帖子的摘要生成后立即发送，再处理下一条。推送失败时保留 `pending` 并结束本次发送，重试时可复用匹配的分析结果。启用 Bark 时发送标题、关键词、公开链接和 AI 摘要。
+4. 当前帖子的摘要生成后立即发送，再处理下一条。重试耗尽或收到明确拒绝时保留 `pending` 并结束本次发送，下一次可复用匹配的分析结果。启用 Bark 时发送标题、关键词、公开链接和 AI 摘要。
 
 ## 7. 日志与恢复
 
 项目根目录下的 `log/activity.log` 记录运行状态，`log/errors.log` 只保留最近 200 条错误。`INFO` 表示正常流程，`WARNING` 表示自动重试、页面诊断或 URL 规范化恢复，`ERROR` 表示暂停、浏览器关闭、登录/验证失败或推送失败。
 
-普通临时错误按 30/60/120 秒退避，最多重试 3 次。登录、验证码、访问限制和推送失败需要人工处理，不通过高频重试绕过站点限制。失败轮次不会建立历史记录。
+搜索或页面加载的临时错误按 30、60、120 秒退避。登录、验证码和访问限制需要人工处理。Bark 明确拒绝请求或连接重试耗尽时，也需人工恢复。扫描失败时保留原有去重基线，通知失败时保留该轮已保存的帖子记录。
 
 ## 8. 配置
 

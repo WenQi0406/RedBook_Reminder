@@ -344,6 +344,10 @@ class OllamaAnalysisProvider(AnalysisProvider):
         self.model_name = model
         self.timeout = timeout
 
+    def check_available(self):
+        with urlopen(self.base_url + '/api/version', timeout=2):
+            pass
+
     def analyze(self, title, content=''):
         payload = {
             'model': self.model_name,

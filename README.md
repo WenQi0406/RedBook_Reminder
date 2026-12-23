@@ -116,7 +116,9 @@ $env:BAYRENT_RUN_OLLAMA_TEST = "1"
 
 ## Recovery and logging
 
-After each successful round, the monitor waits a random whole number of minutes between `minutes` and `minutes_max`. The default project configuration uses 5–20 minutes to avoid a rigid polling schedule and reduce unnecessary load; this is rate limiting, not a stealth or access-control bypass. Temporary page-load, missing-control, and timeout errors use 30/60/120-second backoff retries, up to three attempts. Login failures, verification pages, access restrictions, and push failures pause for manual handling instead of bypassing site controls.
+If local Ollama is unavailable, new-post alerts still include the original title and link. A Bark connection that could not be established is retried after 30, 60, and 120 seconds. Confirmed requests are recorded as sent. If a request times out after it may have been submitted, BayRent logs the post link for verification and holds that notification for review.
+
+After each successful round, the monitor waits a random interval of 5–20 minutes by default, as configured by `minutes` and `minutes_max`. Temporary page-load failures use the same 30/60/120-second backoff. Login failures, verification pages, and access restrictions pause monitoring. An explicit Bark rejection or exhausted connection retries leave the post pending for manual recovery.
 
 Logs are stored in the project directory:
 
@@ -265,7 +267,9 @@ $env:BAYRENT_RUN_OLLAMA_TEST = "1"
 
 ## 自动恢复与日志
 
-每轮成功后会在 `minutes` 到 `minutes_max` 之间随机等待一个整数分钟；默认配置为 5–20 分钟，用于限速和减少不必要的固定频率访问，不用于伪装或绕过站点检测。页面加载、筛选入口缺失和超时等普通错误仍按 30/60/120 秒退避重试，最多 3 次。登录失效、验证码、访问限制和推送失败需要人工处理。
+本地 Ollama 不可用时，新帖仍会推送标题和原帖链接。Bark 连接明确未建立时，程序按 30、60、120 秒重试。已确认发送的帖子会从待发队列移出。如果请求可能已提交但超时，程序会在日志中记录原帖链接供核对。
+
+每轮成功后会在 `minutes` 到 `minutes_max` 之间随机等待，默认为 5–20 分钟。页面加载、筛选入口缺失等临时故障也按 30、60、120 秒退避重试。登录失效、验证码和访问限制会暂停监控。若 Bark 明确拒绝请求或连接重试耗尽，帖子会保留在待发送队列，等待人工恢复。
 
 日志保存在项目目录：
 
