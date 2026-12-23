@@ -1,12 +1,12 @@
 # BayRent Technical Documentation
 
-This document describes the current V1.0 MVP implementation for maintainers, reviewers, and future contributors. BayRent runs on Windows, searches Xiaohongshu/RedNote with configured keywords, deduplicates posts by note ID, and sends desktop or optional Bark notifications for new posts.
+This document describes the current V1.0 MVP and the first V2.0 analysis iteration for maintainers, reviewers, and future contributors. BayRent runs on Windows, searches Xiaohongshu/RedNote with configured keywords, deduplicates posts by note ID, and sends desktop or optional Bark notifications for new posts.
 
 > Primary language: English. A Chinese reference follows the English documentation.
 
 ## 1. Scope and boundaries
 
-The current release focuses on single-keyword monitoring, verified “Latest” sorting, silent baseline creation, cross-restart deduplication, openable post links, and visible failures. It does not contact landlords, bypass login or verification, or include AI analysis, cloud deployment, an administration dashboard, or multi-platform notifications.
+The V1.0 baseline focuses on single-keyword monitoring, verified “Latest” sorting, silent baseline creation, cross-restart deduplication, openable post links, and visible failures. V2.0 now adds an optional local-LLM analysis layer. BayRent does not contact landlords, bypass login or verification, or include cloud deployment, an administration dashboard, or multi-platform notifications.
 
 The user completes login, verification, Bark Device Key entry, and device confirmation locally. Browser sessions, the database, and logs stay on the local machine and must not be committed or shared.
 
@@ -29,6 +29,8 @@ start.cmd
 ```
 
 The application entry point is `monitor.py`; tests are in `test_monitor.py`. `start.cmd` changes to the project directory, creates the virtual environment, installs dependencies and Chromium, and launches Python.
+
+The optional analysis layer is implemented in `analysis.py`. `AnalysisProvider` is the stable interface; `OllamaAnalysisProvider` is the first local implementation and `OpenAICompatibleAnalysisProvider` is the extension point for other local or external APIs.
 
 ## 3. Region adapters
 
@@ -110,6 +112,8 @@ Desktop notification uses Windows `winsound.MessageBeep()` and terminal output. 
 
 The user may enter a Bark Device Key or a complete push URL. The key stays in the current process only: it is not written to configuration or logs and is not committed to Git. A test notification is sent before normal monitoring continues. Post notifications contain the public post URL without search-process query parameters.
 
+The V2.0 analysis layer in `analysis.py` sends the title to a selected `AnalysisProvider`. `OllamaAnalysisProvider` uses the local `/api/generate` endpoint and a JSON schema for rent, pets, cooking, and laundry fields. `AnalysisResult` normalizes unsupported or missing values to `unknown`, keeps evidence text, and produces a conservative notification summary. Results are cached by note ID, provider, and model in `note_analysis`. `OpenAICompatibleAnalysisProvider` is an extension point and is not called unless explicitly enabled.
+
 ## 7. Logging and recovery
 
 Logs are stored in the project-local `log` directory:
@@ -137,8 +141,15 @@ Runtime parameters are stored in the project-root `config.json`:
 | `budget` | Adds annotations for dollar prices in titles; not a hard filter |
 | `exclude` | Marks titles containing these terms as excluded |
 | `latest_required` | Requires verified “Latest” sorting; defaults to `true` |
+| `analysis.enabled` | Enables structured content analysis; defaults to `false` |
+| `analysis.provider` | `ollama` now; `openai_compatible` reserved for compatible providers |
+| `analysis.model` | Local or compatible model name, for example `gemma3:4b` |
+| `analysis.base_url` | Provider base URL; local Ollama defaults to `http://127.0.0.1:11434` |
+| `analysis.api_key_env` | Optional environment-variable name for a compatible external API key |
 
 Restart `start.cmd` after changing the configuration. Never put Bark keys, cookies, or browser data in the configuration file.
+
+When `analysis.enabled` is `true`, `OllamaAnalysisProvider` sends the title to the local Ollama `/api/generate` endpoint with a JSON schema and temperature zero. Analysis results are cached in `note_analysis` by note ID, provider, and model. External providers are not called unless explicitly enabled.
 
 ## 9. Testing and acceptance
 
@@ -162,9 +173,11 @@ If the log reports an interrupted search navigation, a same-site search path wit
 
 The project-local log directory is `D:\\BayRent\\log`, not `%LOCALAPPDATA%\\BayRent`. Start the program once if the directory does not exist. Stop the program with `Ctrl+C` in the terminal running `start.cmd`.
 
+For a fresh Windows checkout, run `setup.cmd`. It creates the virtual environment, installs Python/Playwright dependencies and Chromium, then calls `setup_ollama.ps1`. The Ollama endpoint is local HTTP at `http://127.0.0.1:11434`; if it refuses the connection, start Ollama locally and verify `/api/tags` from PowerShell on the same computer. See [docs/DEPLOYMENT.md](DEPLOYMENT.md) for the complete setup flow.
+
 ## 11. Contribution constraints
 
-Future changes should add a reproducing test first, make the smallest useful change, and update README, BACKLOG, HANDOFF, and CHANGELOG as appropriate. Keep V2.0 features such as AI, dashboards, cloud deployment, and multi-platform notifications out of scope until the V1.0 MVP is complete.
+Future changes should add a reproducing test first, make the smallest useful change, and update README, BACKLOG, HANDOFF, and CHANGELOG as appropriate. Keep the current V2.0 iteration focused on local analysis; dashboards, cloud deployment, and multi-platform notifications remain out of scope.
 
 ---
 
@@ -174,7 +187,7 @@ Future changes should add a reproducing test first, make the smallest useful cha
 
 ## 1. 范围与边界
 
-当前版本聚焦单关键词监控、确认“最新”排序、首次静默建档、跨重启去重、可打开的帖子链接和失败可见性。程序不会联系房东、绕过登录或验证，也不包含 AI 分析、云端部署、管理面板和多平台通知。
+V1.0 基线聚焦单关键词监控、确认“最新”排序、首次静默建档、跨重启去重、可打开的帖子链接和失败可见性。V2.0 已加入可选的本地大语言模型分析层。程序不会联系房东、绕过登录或验证，也不包含云端部署、管理面板和多平台通知。
 
 真实登录、验证码/验证、Bark Device Key 和设备确认都由用户在本机完成。浏览器 session、数据库和日志只保存在本机，不应提交或分享。
 
@@ -222,7 +235,9 @@ Future changes should add a reproducing test first, make the smallest useful cha
 
 ## 8. 配置
 
-`config.json` 的 `keywords` 配置搜索词，`minutes` 和 `minutes_max` 配置成功轮次后的随机等待范围，`budget` 用于标题价格提示，`exclude` 配置排除词，`latest_required` 控制是否强制确认最新排序。默认范围为 5–20 分钟，用于限速而不是规避检测。修改后需要重启 `start.cmd`。
+`config.json` 的 `keywords` 配置搜索词，`minutes` 和 `minutes_max` 配置成功轮次后的随机等待范围，`budget` 用于预算判断，`exclude` 配置排除词，`latest_required` 控制是否强制确认最新排序，`analysis` 配置可选的本地/兼容 API 分析 Provider。默认范围为 5–20 分钟，用于限速而不是规避检测。修改后需要重启 `start.cmd`。
+
+启用 AI 后，默认通过本地 Ollama `/api/generate` 发送标题并要求 JSON Schema 输出；结果按帖子 ID、Provider 和模型缓存到 `note_analysis`。`AnalysisResult` 会把缺失或不支持的值规范化为 `unknown`，并保留证据片段。未明确启用时不会调用任何外部 API。
 
 ## 9. 测试与验收
 
@@ -236,6 +251,8 @@ Future changes should add a reproducing test first, make the smallest useful cha
 
 日志目录是项目根目录下的 `D:\\BayRent\\log`，不是 `%LOCALAPPDATA%\\BayRent`。停止程序时在运行 `start.cmd` 的终端按 `Ctrl+C`。
 
+首次部署时运行 `setup.cmd`，它会创建虚拟环境、安装 Python/Playwright 依赖和 Chromium，并调用 `setup_ollama.ps1`。Ollama 使用本地 HTTP 地址 `http://127.0.0.1:11434`，不是 HTTPS；若连接被拒绝，应在同一台电脑的 PowerShell 启动并验证 Ollama。完整命令见 [docs/DEPLOYMENT.md](DEPLOYMENT.md)。
+
 ## 11. 开发约束
 
-后续改动应先补复现测试，再做最小修改，并同步更新 README、BACKLOG、HANDOFF 和 CHANGELOG。V1.0 MVP 完成前不扩展 AI、仪表盘、云部署和多平台通知等 V2.0 功能。
+后续改动应先补复现测试，再做最小修改，并同步更新 README、BACKLOG、HANDOFF 和 CHANGELOG。当前 V2.0 继续聚焦本地分析；管理面板、云部署和多平台通知暂不扩展。

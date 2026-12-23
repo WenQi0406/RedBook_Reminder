@@ -29,3 +29,10 @@
 - 修复国内搜索页 URL 规范化导致的误报：同站点同关键词的尾斜杠导航中断会等待页面稳定后继续，跨站点跳转仍暂停。
 - README 与 `docs/TECHNICAL.md` 增加完整 English 版本，便于 GitHub 展示和技术评审。
 - 增加成功轮次后的随机限速间隔：通过 `minutes`/`minutes_max` 配置等待范围，默认 5–20 分钟；异常退避策略保持不变。
+- 开始 V2.0 内容分析：新增本地 Ollama Provider、结构化租金/宠物/做饭/洗衣结果、帖子级缓存和 OpenAI-compatible 外部接口扩展点；默认关闭 AI，未调用外部服务。
+
+## 2026-12-23
+
+- 增加 `setup.cmd` Windows 一键部署脚本：创建虚拟环境、安装 Playwright/Chromium，并调用官方 Ollama 安装脚本。
+- 增加 `setup_ollama.ps1`：支持启动本地 Ollama 服务和按需下载 `gemma3:4b`，不保存任何密钥。
+- 增加双语部署文档 `docs/DEPLOYMENT.md` 和部署脚本契约测试；`test.cmd` 现在运行全部 `test*.py` 测试。

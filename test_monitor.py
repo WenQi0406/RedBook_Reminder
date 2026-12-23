@@ -247,18 +247,57 @@ class Local(unittest.TestCase):
         db=sqlite3.connect(':memory:')
         init(db)
         cfg={'exclude':['求租'],'budget':2000}
+        class Provider:
+            provider_name = 'test'
+            model_name = 'test-model'
+
+            def analyze(self, _title):
+                return AnalysisResult.from_payload({
+                    'rent': {'amount': 1950, 'currency': 'USD', 'period': 'monthly', 'status': 'explicit', 'evidence': '$1,950'},
+                    'pets': {'status': 'unknown', 'evidence': ''},
+                    'cooking': {'status': 'unknown', 'evidence': ''},
+                    'laundry': {'status': 'unknown', 'evidence': ''},
+                })
+
+        provider = Provider()
         record(db,cfg,'湾区',[('1','Sunnyvale')])
         record(db,cfg,'南湾',[('1','Sunnyvale')])
         rows=[('1','Sunnyvale'),('2','求租'),('3','转租 $1,950')]
         record(db,cfg,'湾区',rows)
         record(db,cfg,'南湾',rows)
         with patch('monitor.notify',side_effect=[False,True]) as send:
-            self.assertFalse(deliver(db,'mock',cfg))
-            self.assertTrue(deliver(db,'mock',cfg))
-            self.assertTrue(deliver(db,'mock',cfg))
+            self.assertFalse(deliver(db,'mock',cfg,provider))
+            self.assertTrue(deliver(db,'mock',cfg,provider))
+            self.assertTrue(deliver(db,'mock',cfg,provider))
             self.assertEqual(send.call_count,2)
             self.assertIn('预算内',send.call_args.args[2])
         self.assertEqual(list(db.execute('SELECT status FROM notes ORDER BY id')),[('baseline',),('excluded',),('sent',)])
+        db.close()
+
+    def test_analyze_note_caches_by_note_and_provider(self):
+        db = sqlite3.connect(':memory:')
+        init(db)
+        class Provider:
+            provider_name = 'test'
+            model_name = 'model-a'
+            calls = 0
+
+            def analyze(self, _title):
+                self.calls += 1
+                return AnalysisResult.from_payload({
+                    'rent': {'amount': 1800, 'currency': 'USD', 'period': 'monthly', 'status': 'explicit', 'evidence': '$1,800'},
+                    'pets': {'status': 'unknown', 'evidence': ''},
+                    'cooking': {'status': 'unknown', 'evidence': ''},
+                    'laundry': {'status': 'unknown', 'evidence': ''},
+                })
+
+        provider = Provider()
+        first = analyze_note(db, provider, 'note-1', '标题')
+        second = analyze_note(db, provider, 'note-1', '标题')
+        self.assertEqual(provider.calls, 1)
+        self.assertEqual(first, second)
+        self.assertEqual(second.rent_amount, 1800)
+        self.assertEqual(db.execute('SELECT COUNT(*) FROM note_analysis').fetchone()[0], 1)
         db.close()
 
     def test_id_dedup_across_accounts(self):

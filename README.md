@@ -2,7 +2,7 @@
 
 BayRent is a Windows desktop utility that monitors Xiaohongshu/RedNote rental posts for personal use. It periodically searches with a configured keyword, records previously seen posts, and notifies the user when new posts are found. It does not contact landlords, submit rental applications, or replace human judgment.
 
-> Status: V1.0 MVP pre-release. The China account flow has passed single-keyword real-page verification. The Overseas flow uses an independent adapter, and its logged-in RedNote filter supports “Latest”.
+> Status: V1.0 MVP pre-release; V2.0 local-LLM analysis is in progress. The China account flow has passed single-keyword real-page verification. The Overseas flow uses an independent adapter, and its logged-in RedNote filter supports “Latest”.
 
 ## Features
 
@@ -11,6 +11,7 @@ BayRent is a Windows desktop utility that monitors Xiaohongshu/RedNote rental po
   - China: `https://www.xiaohongshu.com`
   - Overseas: `https://www.rednote.com/zh`
 - Region-specific adapters for search URLs, “Latest” sorting, card extraction, and public note links.
+- Optional local-LLM analysis for explainable rent, pet, cooking, and laundry facts; every result keeps evidence and uses “unknown” instead of guessing.
 - Silent baseline creation on the first round; later rounds notify only newly discovered posts.
 - SQLite deduplication by note ID, preserved across restarts and shared by both account regions.
 - Windows desktop notification and optional Bark mobile notification.
@@ -22,17 +23,20 @@ BayRent is a Windows desktop utility that monitors Xiaohongshu/RedNote rental po
 - Windows 10/11
 - Python 3.10 or newer; Python 3.12 is recommended
 - Network access to Xiaohongshu or RedNote
+- Optional for V2.0 analysis: Ollama and a local model
 - Optional: access to the Bark service for mobile notifications
 
 ## Quick start
 
 1. Download or clone the repository and open a terminal in the project directory.
-2. Double-click `start.cmd`.
-3. The script creates `.venv`, installs Playwright and Chromium, then starts the monitor.
+2. For a new installation, double-click `setup.cmd`. It creates `.venv`, installs Playwright/Chromium, installs Ollama, and optionally downloads `gemma3:4b`.
+3. Start the monitor with `start.cmd`.
 4. Select the account region: `1` for China or `2` for Overseas.
 5. Enter a Bark Device Key only if mobile notifications are needed; press Enter to use local notifications only.
 6. Log in to the selected account in the browser and return to the terminal to press Enter.
 7. Confirm that “Latest” is selected and that the displayed titles are correct. Press `Ctrl+C` to stop.
+
+The deployment details and manual Ollama commands are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). If the dependencies are already installed, `start.cmd` can be used directly.
 
 Run offline tests with:
 
@@ -58,6 +62,7 @@ Edit `config.json` and restart the monitor:
 | `exclude` | Titles containing these terms are excluded. |
 | `budget` | Used only to annotate dollar prices found in titles; it is not a hard filter. |
 | `latest_required` | Defaults to `true`; the monitor must confirm “Latest” before reading results. |
+| `analysis` | Optional content-analysis provider configuration; disabled by default until a local model is installed and verified. |
 
 ## Account regions and sessions
 
@@ -75,6 +80,12 @@ The implementation uses the `MonitorFacade` facade with `ChinaSiteAdapter` and `
 Desktop notification is enabled by default. The first round for a keyword creates a silent baseline so historical posts are not reported as new.
 
 Bark input accepts a Device Key or a complete push URL. It is not an Apple APNs Device Token. The key is entered only at runtime and is not written to configuration, logs, or Git. The program sends a test notification before continuing.
+
+### Optional local LLM analysis
+
+V2.0 uses a provider interface. The first provider is local Ollama, configured under `analysis` in `config.json`. It analyzes explicit evidence for rent, pets, cooking, and laundry, then stores a structured result by note ID. Missing evidence is returned as `unknown`; the model is not allowed to invent facts.
+
+AI analysis is disabled by default. After installing Ollama and a local model, set `analysis.enabled` to `true`. The `openai_compatible` provider is reserved for future local or external APIs; API keys are read from an environment variable and are never stored in the repository.
 
 ## Recovery and logging
 
@@ -103,7 +114,7 @@ Do not share browser profiles, cookies, databases, logs, credentials, or Bark ke
 - Only cards already loaded on the page are read.
 - Login, verification, and access restrictions require user action; the program does not bypass them.
 - Real Bark delivery failure recovery, three-round continuous operation, and every A2/A3/A5 acceptance item remain tracked in the acceptance checklist.
-- AI analysis, dashboards, cloud deployment, and multi-platform notifications are intentionally out of scope for V1.0.
+- AI analysis is a V2.0 work in progress. Dashboards, cloud deployment, and multi-platform notifications remain out of scope for the current iteration.
 
 See the [acceptance checklist](docs/ACCEPTANCE.md), [handoff notes](docs/HANDOFF.md), [technical documentation](docs/TECHNICAL.md), and [BACKLOG](BACKLOG.md) for the current development status.
 
@@ -115,13 +126,14 @@ This project is for personal use. Follow Xiaohongshu/RedNote access rules and ac
 
 BayRent 是一个运行在 Windows 上的个人小红书湾区转租提醒工具。程序会按配置的关键词定期搜索小红书/RedNote，记录已经见过的帖子，并在发现新帖子时提醒用户。它不会自动联系房东、申请租房，也不替代人工判断。
 
-> 当前状态：V1.0 MVP 预发布。中国账号单关键词真实页面验收已通过；海外账号使用独立适配器，登录后的 RedNote 筛选面板支持“最新”。
+> 当前状态：V1.0 MVP 预发布；V2.0 本地大语言模型分析正在开发。中国账号单关键词真实页面验收已通过；海外账号使用独立适配器，登录后的 RedNote 筛选面板支持“最新”。
 
 ## 功能
 
 - 单关键词监控，默认示例关键词为 `湾区转租`。
 - 启动时选择账号区域：中国账号使用 `xiaohongshu.com`，海外账号使用 `rednote.com/zh`。
 - 通过区域适配器分别处理入口 URL、最新排序、卡片抽取和公开帖子链接。
+- 可选本地大语言模型分析租金、宠物、做饭和洗衣条件；保留证据片段，无法确认时标记为“未知”，不猜测。
 - 第一轮静默建档，之后只提醒新发现的帖子。
 - SQLite 按帖子 ID 去重，重启后保留历史；中国和海外账号共用数据库。
 - Windows 桌面提示音和可选 Bark 手机提醒。
@@ -133,17 +145,20 @@ BayRent 是一个运行在 Windows 上的个人小红书湾区转租提醒工具
 - Windows 10/11
 - Python 3.10 或更高版本，建议 Python 3.12
 - 可以访问小红书或 RedNote
+- V2.0 分析可选：Ollama 和本地模型
 - 如启用 Bark，需要可访问 Bark 服务
 
 ## 快速开始
 
 1. 下载或克隆项目，并在项目目录打开终端。
-2. 双击 `start.cmd`。
-3. 脚本会创建 `.venv`、安装 Playwright 和 Chromium，然后启动监控程序。
+2. 第一次安装时双击 `setup.cmd`。它会创建 `.venv`、安装 Playwright/Chromium、安装 Ollama，并可选择下载 `gemma3:4b`。
+3. 使用 `start.cmd` 启动监控程序。
 4. 选择账号区域：`1` 中国账号，或 `2` 海外账号。
 5. 需要手机提醒时输入 Bark Device Key；不使用手机提醒时直接回车。
 6. 在弹出的浏览器中登录所选区域账号，回到终端按回车。
 7. 确认“最新”已选中且标题读取正确。按 `Ctrl+C` 停止。
+
+部署细节和 Ollama 手动命令请查看 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)。依赖已经安装时，也可以直接使用 `start.cmd`。
 
 运行离线测试：
 
@@ -169,6 +184,7 @@ test.cmd
 | `exclude` | 标题包含这些词的帖子会被排除。 |
 | `budget` | 仅用于提示标题中的美元价格是否超过预算，不是硬过滤条件。 |
 | `latest_required` | 默认为 `true`，必须确认“最新”后才读取结果。 |
+| `analysis` | 可选内容分析 Provider 配置；默认关闭，安装并验证本地模型后再启用。 |
 
 ## 账号区域与 session
 
@@ -187,6 +203,12 @@ test.cmd
 
 Bark 输入使用 Device Key 或完整推送网址，不是 Apple APNs Device Token。Key 只在本机运行时输入，不写入配置文件、日志或 Git。程序会先发送测试通知，确认后再继续。
 
+### 可选本地大语言模型分析
+
+V2.0 使用可扩展的 Provider 接口，第一种 Provider 是本地 Ollama。它会分析租金、宠物、做饭和洗衣条件，并按帖子 ID 缓存结构化结果。没有证据时返回“未知”，不允许模型自行补全事实。
+
+AI 分析默认关闭。安装 Ollama 和本地模型后，将 `analysis.enabled` 改为 `true`。`openai_compatible` Provider 为未来本地兼容服务或外部 API 预留；API Key 只从环境变量读取，不写入仓库。
+
 ## 自动恢复与日志
 
 每轮成功后会在 `minutes` 到 `minutes_max` 之间随机等待一个整数分钟；默认配置为 5–20 分钟，用于限速和减少不必要的固定频率访问，不用于伪装或绕过站点检测。页面加载、筛选入口缺失和超时等普通错误仍按 30/60/120 秒退避重试，最多 3 次。登录失效、验证码、访问限制和推送失败需要人工处理。
@@ -204,7 +226,7 @@ Bark 输入使用 Device Key 或完整推送网址，不是 Apple APNs Device To
 - 当前只读取已经加载到页面中的帖子卡片。
 - 登录、验证和访问限制需要用户处理，程序不会绕过。
 - Bark 发送失败恢复、连续三轮运行以及 A2/A3/A5 的全部验收项仍以验收清单为准。
-- AI 内容分析、管理面板、云端部署和多平台通知暂不属于 V1.0 范围。
+- AI 内容分析属于正在开发的 V2.0；管理面板、云端部署和多平台通知暂不属于当前迭代范围。
 
 请查看[验收清单](docs/ACCEPTANCE.md)、[交接记录](docs/HANDOFF.md)、[技术文档](docs/TECHNICAL.md)和 [BACKLOG](BACKLOG.md) 了解当前状态。
 

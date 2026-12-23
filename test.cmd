@@ -1,4 +1,4 @@
 @echo off
 cd /d "%~dp0"
-".venv\Scripts\python.exe" test_monitor.py -v
+".venv\Scripts\python.exe" -m unittest discover -p "test*.py" -v
 pause

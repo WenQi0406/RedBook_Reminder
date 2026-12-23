@@ -5,6 +5,7 @@ from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 from datetime import datetime
 from playwright.sync_api import sync_playwright
+from analysis import AnalysisResult, create_analysis_provider
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.getenv("LOCALAPPDATA", str(Path.home()))) / "BayRent"
@@ -241,6 +242,10 @@ def init(db):
     CREATE TABLE IF NOT EXISTS sources(q TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS notes(id TEXT PRIMARY KEY, q TEXT, title TEXT,
       url TEXT, status TEXT, found TEXT DEFAULT (datetime('now','localtime')));
+    CREATE TABLE IF NOT EXISTS note_analysis(
+      note_id TEXT PRIMARY KEY, provider TEXT, model TEXT, result TEXT,
+      analyzed TEXT DEFAULT (datetime('now','localtime'))
+    );
     """)
 
 def merge_legacy_history(db, legacy_path):
@@ -282,12 +287,35 @@ def record(db, cfg, q, rows, base=BASE):
         db.execute('INSERT OR IGNORE INTO sources VALUES(?)',(q,))
     say(f"{q} | 读取 {len(rows)} 条，首次见到 {count} 条" + ('，首次建档不通知' if first else ''))
 
-def deliver(db, key, cfg):
+def analyze_note(db, provider, ident, title):
+    if provider is None:
+        return AnalysisResult()
+    cached = db.execute(
+        'SELECT provider, model, result FROM note_analysis WHERE note_id=?', (ident,)
+    ).fetchone()
+    if cached and cached[0] == provider.provider_name and cached[1] == provider.model_name:
+        try:
+            return AnalysisResult.from_dict(json.loads(cached[2]))
+        except (TypeError, ValueError, json.JSONDecodeError):
+            pass
+    try:
+        result = provider.analyze(title)
+    except Exception as err:
+        log_error('AI 分析失败 | ' + type(err).__name__)
+        return AnalysisResult()
+    with db:
+        db.execute(
+            '''INSERT OR REPLACE INTO note_analysis(note_id, provider, model, result)
+               VALUES(?,?,?,?)''',
+            (ident, provider.provider_name, provider.model_name,
+             json.dumps(result.to_dict(), ensure_ascii=False)),
+        )
+    return result
+
+
+def deliver(db, key, cfg, provider=None):
     for ident,q,title,url in db.execute("SELECT id,q,title,url FROM notes WHERE status='pending' ORDER BY rowid").fetchall():
-        prices = re.findall(r'[$＄]\s*(\d{1,2},?\d{3})(?!\d)',title)
-        hint = '价格待核实'
-        if prices:
-            hint = '标价在预算内' if int(prices[0].replace(',','')) <= cfg['budget'] else '标价超预算，留意补贴'
+        hint = analyze_note(db, provider, ident, title).summary(cfg['budget'])
         if not notify(key, '新发现 · '+q, title+' | '+hint, url):
             return False
         with db:
@@ -556,6 +584,9 @@ def main():
     db = sqlite3.connect(DATA / 'history.db')
     init(db)
     merge_legacy_history(db, DATA / 'history-overseas.db')
+    analysis_provider = create_analysis_provider(cfg.get('analysis'))
+    if analysis_provider:
+        say(f'内容分析已启用 | Provider {analysis_provider.provider_name} | 模型 {analysis_provider.model_name}')
     profile_dir = DATA / profile_name
     say(f'监控启动 | 账号区域 {adapter.region_name} | 入口 {adapter.base_url} | 浏览器目录 {profile_dir}')
     print('湾区转租监控 | 数据目录', DATA)
@@ -582,12 +613,12 @@ def main():
             while True:
                 try:
                     say('监控开始检查')
-                    if not deliver(db,key,cfg):
+                    if not deliver(db,key,cfg,analysis_provider):
                         raise ValueError('推送失败，待发送记录已保留')
                     for q in cfg['keywords']:
                         rows = facade.scan(page,q,cfg)
                         record(db,cfg,q,rows,adapter.base_url)
-                        if not deliver(db,key,cfg):
+                        if not deliver(db,key,cfg,analysis_provider):
                             raise ValueError('推送失败，待发送记录已保留')
                     retry_attempt = 0
                     delay_minutes = choose_poll_delay_minutes(cfg)

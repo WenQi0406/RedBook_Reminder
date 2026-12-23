@@ -1,0 +1,242 @@
+import json
+import os
+from abc import ABC, abstractmethod
+from dataclasses import asdict, dataclass, field
+from urllib.request import Request, urlopen
+
+
+ANALYSIS_SCHEMA = {
+    'type': 'object',
+    'properties': {
+        'rent': {
+            'type': 'object',
+            'properties': {
+                'amount': {'type': ['integer', 'null']},
+                'currency': {'type': 'string', 'enum': ['USD', 'CNY', 'unknown']},
+                'period': {'type': 'string', 'enum': ['monthly', 'weekly', 'one_time', 'unknown']},
+                'status': {'type': 'string', 'enum': ['explicit', 'unknown']},
+                'evidence': {'type': 'string'},
+            },
+            'required': ['amount', 'currency', 'period', 'status', 'evidence'],
+        },
+        'pets': {
+            'type': 'object',
+            'properties': {
+                'status': {'type': 'string', 'enum': ['allowed', 'not_allowed', 'conditional', 'unknown']},
+                'evidence': {'type': 'string'},
+            },
+            'required': ['status', 'evidence'],
+        },
+        'cooking': {
+            'type': 'object',
+            'properties': {
+                'status': {'type': 'string', 'enum': ['allowed', 'not_allowed', 'conditional', 'unknown']},
+                'evidence': {'type': 'string'},
+            },
+            'required': ['status', 'evidence'],
+        },
+        'laundry': {
+            'type': 'object',
+            'properties': {
+                'status': {'type': 'string', 'enum': ['in_unit', 'shared', 'none', 'unknown']},
+                'evidence': {'type': 'string'},
+            },
+            'required': ['status', 'evidence'],
+        },
+    },
+    'required': ['rent', 'pets', 'cooking', 'laundry'],
+}
+
+UNKNOWN = 'unknown'
+_PET_STATUSES = {'allowed', 'not_allowed', 'conditional', UNKNOWN}
+_COOKING_STATUSES = {'allowed', 'not_allowed', 'conditional', UNKNOWN}
+_LAUNDRY_STATUSES = {'in_unit', 'shared', 'none', UNKNOWN}
+
+
+def _text(value):
+    return value.strip() if isinstance(value, str) else ''
+
+
+def _section(payload, name):
+    value = payload.get(name, {}) if isinstance(payload, dict) else {}
+    return value if isinstance(value, dict) else {}
+
+
+@dataclass(frozen=True)
+class AnalysisResult:
+    rent_amount: int | None = None
+    rent_currency: str = UNKNOWN
+    rent_period: str = UNKNOWN
+    rent_status: str = UNKNOWN
+    rent_evidence: str = ''
+    pets_status: str = UNKNOWN
+    pets_evidence: str = ''
+    cooking_status: str = UNKNOWN
+    cooking_evidence: str = ''
+    laundry_status: str = UNKNOWN
+    laundry_evidence: str = ''
+    metadata: dict = field(default_factory=dict)
+
+    @classmethod
+    def from_payload(cls, payload):
+        rent = _section(payload, 'rent')
+        pets = _section(payload, 'pets')
+        cooking = _section(payload, 'cooking')
+        laundry = _section(payload, 'laundry')
+        amount = rent.get('amount')
+        if isinstance(amount, bool) or not isinstance(amount, int) or amount < 0:
+            amount = None
+        currency = rent.get('currency') if rent.get('currency') in {'USD', 'CNY'} else UNKNOWN
+        period = rent.get('period') if rent.get('period') in {'monthly', 'weekly', 'one_time'} else UNKNOWN
+        rent_status = 'explicit' if rent.get('status') == 'explicit' and amount is not None else UNKNOWN
+        return cls(
+            rent_amount=amount,
+            rent_currency=currency,
+            rent_period=period,
+            rent_status=rent_status,
+            rent_evidence=_text(rent.get('evidence')),
+            pets_status=pets.get('status') if pets.get('status') in _PET_STATUSES else UNKNOWN,
+            pets_evidence=_text(pets.get('evidence')),
+            cooking_status=cooking.get('status') if cooking.get('status') in _COOKING_STATUSES else UNKNOWN,
+            cooking_evidence=_text(cooking.get('evidence')),
+            laundry_status=laundry.get('status') if laundry.get('status') in _LAUNDRY_STATUSES else UNKNOWN,
+            laundry_evidence=_text(laundry.get('evidence')),
+        )
+
+    def to_dict(self):
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, payload):
+        if not isinstance(payload, dict) or 'rent_amount' not in payload:
+            return cls.from_payload(payload)
+        return cls(
+            rent_amount=payload.get('rent_amount'),
+            rent_currency=payload.get('rent_currency', UNKNOWN),
+            rent_period=payload.get('rent_period', UNKNOWN),
+            rent_status=payload.get('rent_status', UNKNOWN),
+            rent_evidence=_text(payload.get('rent_evidence')),
+            pets_status=payload.get('pets_status', UNKNOWN),
+            pets_evidence=_text(payload.get('pets_evidence')),
+            cooking_status=payload.get('cooking_status', UNKNOWN),
+            cooking_evidence=_text(payload.get('cooking_evidence')),
+            laundry_status=payload.get('laundry_status', UNKNOWN),
+            laundry_evidence=_text(payload.get('laundry_evidence')),
+            metadata=payload.get('metadata', {}) if isinstance(payload.get('metadata', {}), dict) else {},
+        )
+
+    def summary(self, budget):
+        if self.rent_status == 'explicit' and self.rent_amount is not None:
+            currency = '$' if self.rent_currency == 'USD' else '¥'
+            period = {'monthly': '/月', 'weekly': '/周', 'one_time': '一次性', UNKNOWN: ''}[self.rent_period]
+            assessment = '预算内' if self.rent_amount <= budget else '超预算'
+            rent = f'租金 {currency}{self.rent_amount:,}{period}（{assessment}）'
+        else:
+            rent = '租金待核实'
+        pets = {'allowed': '可养宠物', 'not_allowed': '禁止宠物', 'conditional': '宠物有条件', UNKNOWN: '宠物未知'}[self.pets_status]
+        cooking = {'allowed': '允许做饭', 'not_allowed': '禁止做饭', 'conditional': '做饭有条件', UNKNOWN: '做饭未知'}[self.cooking_status]
+        laundry = {'in_unit': '房内洗衣机', 'shared': '共享洗衣机', 'none': '无洗衣机', UNKNOWN: '洗衣设施未知'}[self.laundry_status]
+        return '；'.join((rent, pets, cooking, laundry)) + '（以原帖证据为准）'
+
+
+class AnalysisProvider(ABC):
+    provider_name = 'unknown'
+    model_name = 'unknown'
+
+    @abstractmethod
+    def analyze(self, title, content=''):
+        raise NotImplementedError
+
+
+def build_analysis_prompt(title, content=''):
+    return (
+        'Analyze the rental listing using only explicit evidence in the supplied text. '
+        'Do not infer or guess. Return JSON matching the provided schema. Use unknown and an empty evidence string '
+        'when the text does not support a conclusion.\n\n'
+        f'TITLE:\n{title.strip()}\n\nCONTENT:\n{content.strip()}'
+    )
+
+
+class OllamaAnalysisProvider(AnalysisProvider):
+    provider_name = 'ollama'
+
+    def __init__(self, base_url='http://127.0.0.1:11434', model='gemma3:4b', timeout=90):
+        self.base_url = base_url.rstrip('/')
+        self.model_name = model
+        self.timeout = timeout
+
+    def analyze(self, title, content=''):
+        payload = {
+            'model': self.model_name,
+            'system': 'You extract rental facts conservatively. Never invent missing facts.',
+            'prompt': build_analysis_prompt(title, content),
+            'format': ANALYSIS_SCHEMA,
+            'stream': False,
+            'options': {'temperature': 0},
+        }
+        request = Request(
+            self.base_url + '/api/generate',
+            json.dumps(payload, ensure_ascii=False).encode('utf-8'),
+            {'Content-Type': 'application/json'},
+        )
+        with urlopen(request, timeout=self.timeout) as response:
+            response_payload = json.loads(response.read().decode('utf-8'))
+        content_json = response_payload.get('response', '')
+        if not isinstance(content_json, str) or not content_json.strip():
+            raise ValueError('Ollama 返回为空，无法完成帖子分析')
+        return AnalysisResult.from_payload(json.loads(content_json))
+
+
+class OpenAICompatibleAnalysisProvider(AnalysisProvider):
+    """Extension point for local or external providers exposing /v1/chat/completions."""
+
+    provider_name = 'openai_compatible'
+
+    def __init__(self, base_url, model, api_key_env='', timeout=90):
+        self.base_url = base_url.rstrip('/')
+        self.model_name = model
+        self.api_key_env = api_key_env
+        self.timeout = timeout
+
+    def analyze(self, title, content=''):
+        payload = {
+            'model': self.model_name,
+            'messages': [
+                {'role': 'system', 'content': 'You extract rental facts conservatively. Never invent missing facts.'},
+                {'role': 'user', 'content': build_analysis_prompt(title, content)},
+            ],
+            'response_format': {'type': 'json_object'},
+            'temperature': 0,
+        }
+        headers = {'Content-Type': 'application/json'}
+        if self.api_key_env and os.getenv(self.api_key_env):
+            headers['Authorization'] = 'Bearer ' + os.environ[self.api_key_env]
+        endpoint = self.base_url if self.base_url.endswith('/chat/completions') else self.base_url + '/v1/chat/completions'
+        request = Request(endpoint, json.dumps(payload, ensure_ascii=False).encode('utf-8'), headers)
+        with urlopen(request, timeout=self.timeout) as response:
+            response_payload = json.loads(response.read().decode('utf-8'))
+        try:
+            content_json = response_payload['choices'][0]['message']['content']
+        except (KeyError, IndexError, TypeError) as exc:
+            raise ValueError('兼容 OpenAI API 返回格式无效') from exc
+        return AnalysisResult.from_payload(json.loads(content_json))
+
+
+def create_analysis_provider(config):
+    if not config or not config.get('enabled', False):
+        return None
+    provider = config.get('provider', 'ollama')
+    if provider == 'ollama':
+        return OllamaAnalysisProvider(
+            base_url=config.get('base_url', 'http://127.0.0.1:11434'),
+            model=config.get('model', 'gemma3:4b'),
+            timeout=config.get('timeout_seconds', 90),
+        )
+    if provider == 'openai_compatible':
+        return OpenAICompatibleAnalysisProvider(
+            base_url=config.get('base_url', 'http://127.0.0.1:11434'),
+            model=config.get('model', ''),
+            api_key_env=config.get('api_key_env', ''),
+            timeout=config.get('timeout_seconds', 90),
+        )
+    raise ValueError('不支持的分析 Provider：' + str(provider))
