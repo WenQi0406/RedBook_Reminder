@@ -4,7 +4,13 @@ BayRent is a Windows desktop utility for finding rentals and sublets on Xiaohong
 
 > V3.0 development has started with custom rental search terms. The project remains in pre-release.
 
-## V2.0 progress · in progress
+## V3.0 · Custom rental searches
+
+Enter a city and search term at startup to follow rentals or sublets for the current session. Press Enter to use your configured defaults. The first scan for a new keyword is silent, and listings are deduplicated across keywords and account regions by post ID.
+
+The project owner verified custom searches on their Windows machine. Automated tests cover Chinese and English queries, both site adapters, and startup behavior. Real search results and “Latest” sorting still need separate verification for each account region.
+
+## V2.0 · Local AI analysis
 
 Implemented:
 
@@ -171,7 +177,13 @@ BayRent 是一个运行在 Windows 上的小红书/RedNote 找房提醒工具。
 
 > 当前状态：V3.0 开发已启动，支持自定义租房搜索词。项目仍处于预发布阶段。
 
-## V2.0 开发进度 · 进行中
+## V3.0 · 自定义找房搜索
+
+启动时可以输入城市和房源关键词，在本次运行中监控出租或转租信息。直接回车使用默认配置。每个新关键词首轮静默建档，不同关键词和账号区域共用帖子 ID 去重。
+
+项目维护者已确认 Windows 本机自定义搜索验证通过。自动化测试覆盖中英文输入、两个站点适配器和启动流程。各账号区域的真实搜索结果与「最新」排序仍需分别验收。
+
+## V2.0 · 本地 AI 分析
 
 已实现：
 

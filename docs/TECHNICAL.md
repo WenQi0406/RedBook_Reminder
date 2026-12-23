@@ -187,6 +187,8 @@ With AI enabled, BayRent opens pending posts in a separate tab in the existing b
 
 ## 9. Testing and acceptance
 
+The project owner confirmed the V3.0 startup search on Windows. Synthetic tests cover the keyword prompt, the configured defaults, both region-specific search URLs, and the keyword reaching the polling loop. Live result coverage and “Latest” sorting for each region remain separate checks.
+
 Run the full test suite:
 
 ```powershell
@@ -305,6 +307,8 @@ V1.0 基线聚焦单关键词监控、确认“最新”排序、首次静默建
 本地 Ollama 的 `/api/generate` 接收标题和可见正文，并按 JSON Schema 返回分析结果。房型拆分为户型、房屋类型和入住安排。程序会检查证据是否出现在输入文本中，以及租金是否为证据中的完整金额，无法确认时标记为 `unknown`。显式启用 OpenAI-compatible 接口时，该接口接收帖子标题。
 
 ## 9. 测试与验收
+
+项目维护者已确认 V3.0 启动时输入关键词的本机验证通过。合成测试覆盖输入提示、回车使用默认值、两套区域搜索 URL 及将关键词传入监控循环。各区域真实结果与「最新」排序仍单独验收。
 
 运行 `.venv\\Scripts\\python.exe -m unittest discover -p "test*.py" -v` 或 `test.cmd`。当前测试覆盖区域 URL、海外路径、最新状态、透明节点、ID 去重、静默建档、通知队列、日志等级、错误日志上限、国内 URL 规范化恢复、跨站点保护、合成 HTML 浏览器交互、Provider 请求格式、证据安全和部署脚本。真实 Ollama 测试需要显式设置 `BAYRENT_RUN_OLLAMA_TEST=1`。
 
