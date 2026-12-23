@@ -52,7 +52,7 @@ After `ollama list` shows the selected model, edit `config.json`:
 }
 ```
 
-Restart `start.cmd`. The monitor sends only the post title to the local provider in the current MVP. Missing evidence is recorded as `unknown`; the model is not allowed to invent rental facts.
+Restart `start.cmd`. The monitor sends only the post title to the local provider in the current MVP. The structured result includes rent, rules, laundry, and abstract space type such as Studio, 1B1B, ADU, private room, or entire unit. Missing evidence is recorded as `unknown`; the model is not allowed to invent rental facts.
 
 ## Troubleshooting
 
@@ -103,7 +103,7 @@ powershell -ExecutionPolicy Bypass -File .\setup_ollama.ps1 -StartService -PullM
 
 ## 启用本地分析
 
-确认 `ollama list` 能看到所选模型后，编辑 `config.json`，将 `analysis.enabled` 改为 `true`，然后重启 `start.cmd`。当前 MVP 只把帖子标题发送给本地 Provider；证据不足时记录为 `unknown`，模型不能自行编造租房事实。
+确认 `ollama list` 能看到所选模型后，编辑 `config.json`，将 `analysis.enabled` 改为 `true`，然后重启 `start.cmd`。当前 MVP 只把帖子标题发送给本地 Provider；结构化结果包含租金、规则、洗衣和抽象房型，例如 Studio、1B1B、ADU、独立房间或整租。证据不足时记录为 `unknown`，模型不能自行编造租房事实。
 
 ## 常见问题
 

@@ -112,17 +112,25 @@
 - 修改：新增 `setup.cmd`，为 GitHub 下载者创建虚拟环境、安装 Python 依赖和 Playwright Chromium，并调用 `setup_ollama.ps1` 安装 Ollama。
 - 修改：新增 `setup_ollama.ps1`，使用 Ollama 官方 Windows 安装端点，支持启动 `http://127.0.0.1:11434` 本地服务和可选下载 `gemma3:4b`；默认不修改 `config.json` 的 AI 开关。
 - 文档：新增英文优先、中文参考的 `docs/DEPLOYMENT.md`；README 和技术文档补充首次部署、localhost 验证和 HTTPS 说明。
-- 测试：新增部署脚本契约测试；完整 `python -m unittest discover -p "test*.py" -v` 在本机 Chrome 下通过 31/31，`py_compile` 和差异检查待本轮结束前执行。
+- 测试：新增部署脚本契约测试；完整 `python -m unittest discover -p "test*.py" -v` 在本机 Chrome 和 Ollama 下通过 35/35，`py_compile` 和差异检查通过。
 - 环境结果（安装阶段）：Ollama 官方安装程序已完成，版本输出为 0.40.25；服务和模型的最终验证记录见下方最新条目。
 - 下一步（安装阶段）：在同一台 Windows 电脑的 PowerShell 运行 `Invoke-RestMethod http://127.0.0.1:11434/api/tags`，必要时启动 Ollama；不要把本地服务误当成 HTTPS 网站测试。
 
 ## 2026-12-23 本地 Ollama 真实验证与证据保护
 
 - 环境结果：在本机 PowerShell 运行 `setup_ollama.ps1 -StartService` 后，`/api/tags` 返回正常；已下载 `gemma3:4b`。
-- 测试数据：新增 3 条合成租房信息，覆盖明确允许、明确禁止、条件允许和未知洗衣信息，不使用真实帖子或用户隐私。
+- 测试数据：新增 3 条合成租房信息，覆盖明确允许、明确禁止、条件允许、未知洗衣信息和 Studio/1B1B/ADU/独立房间/整租等房型，不使用真实帖子或用户隐私。
 - 修复：模型返回结果会核对证据是否存在于标题，租金金额是否为完整数字；不安全结果自动变为 `unknown`，不把模型幻觉发送给提醒端。
-- 验证：`BAYRENT_RUN_OLLAMA_TEST=1` 的真实本地模型测试通过，3 条信息的租金、宠物、做饭、洗衣字段均通过断言。默认配置仍关闭 AI，GitHub 下载者可在确认本地模型后手动开启。
+- 验证：`BAYRENT_RUN_OLLAMA_TEST=1` 的真实本地模型测试通过，3 条信息的租金、宠物、做饭、洗衣和房型字段均通过断言；完整测试 35/35 通过。默认配置仍关闭 AI，GitHub 下载者可在确认本地模型后手动开启。
 - 下一步：在 `config.json` 将 `analysis.enabled` 改为 `true`，重启 `start.cmd`，观察真实帖子标题的 AI 摘要；模型不可用时保持人工查看，不自动改用外部 API。
+
+## 2026-12-23 抽象房型识别
+
+- 修改：`AnalysisResult` 新增 `space` 结构，拆分 `layout`、`housing_type` 和 `arrangement` 三个维度。
+- 支持：Studio、1B1B、2B2B、普通房间、ADU、公寓、独立屋、Condo、整租、独立房间和合租；证据不足时全部为 `unknown`。
+- 通知：AI 摘要现在会在开头显示房型，例如 `房型 Studio · ADU · 整租`。
+- 测试：合成租房信息已扩展并通过本地 `gemma3:4b` 真实测试；同时覆盖了“独立卧室但房屋与室友共享”的边界，避免误判为共享卧室。
+- 未完成：尚未用真实小红书帖子验证房型字段在实际标题中的覆盖率；下一步应收集少量本机匿名样例，重点检查中英文缩写和不完整标题。
 # 2026-12-20 Bark Key 输入确认体验
 
 - 修改：Bark Device Key 改为可见输入，回车后仍显示前 3 位、后 4 位和总字符数的脱敏摘要；提示明确不要把 Apple APNs Device Token 当作 Bark Key。

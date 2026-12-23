@@ -43,14 +43,27 @@ ANALYSIS_SCHEMA = {
             },
             'required': ['status', 'evidence'],
         },
+        'space': {
+            'type': 'object',
+            'properties': {
+                'layout': {'type': 'string', 'enum': ['studio', '1b1b', '2b2b', 'room', 'unknown']},
+                'housing_type': {'type': 'string', 'enum': ['adu', 'apartment', 'house', 'condo', 'unknown']},
+                'arrangement': {'type': 'string', 'enum': ['entire_unit', 'private_room', 'shared_room', 'unknown']},
+                'evidence': {'type': 'string'},
+            },
+            'required': ['layout', 'housing_type', 'arrangement', 'evidence'],
+        },
     },
-    'required': ['rent', 'pets', 'cooking', 'laundry'],
+    'required': ['rent', 'pets', 'cooking', 'laundry', 'space'],
 }
 
 UNKNOWN = 'unknown'
 _PET_STATUSES = {'allowed', 'not_allowed', 'conditional', UNKNOWN}
 _COOKING_STATUSES = {'allowed', 'not_allowed', 'conditional', UNKNOWN}
 _LAUNDRY_STATUSES = {'in_unit', 'shared', 'none', UNKNOWN}
+_SPACE_LAYOUTS = {'studio', '1b1b', '2b2b', 'room', UNKNOWN}
+_SPACE_HOUSING_TYPES = {'adu', 'apartment', 'house', 'condo', UNKNOWN}
+_SPACE_ARRANGEMENTS = {'entire_unit', 'private_room', 'shared_room', UNKNOWN}
 
 
 def _text(value):
@@ -106,6 +119,20 @@ def _validate_result_evidence(result, title, content):
         evidence = _normalized_text(getattr(result, evidence_field))
         if status != UNKNOWN and (not evidence or evidence not in source):
             result = replace(result, **{status_field: UNKNOWN, evidence_field: ''})
+    space_values = (
+        result.space_layout,
+        result.space_housing_type,
+        result.space_arrangement,
+    )
+    space_evidence = _normalized_text(result.space_evidence)
+    if any(value != UNKNOWN for value in space_values) and (not space_evidence or space_evidence not in source):
+        result = replace(
+            result,
+            space_layout=UNKNOWN,
+            space_housing_type=UNKNOWN,
+            space_arrangement=UNKNOWN,
+            space_evidence='',
+        )
     return result
 
 
@@ -127,6 +154,10 @@ class AnalysisResult:
     cooking_evidence: str = ''
     laundry_status: str = UNKNOWN
     laundry_evidence: str = ''
+    space_layout: str = UNKNOWN
+    space_housing_type: str = UNKNOWN
+    space_arrangement: str = UNKNOWN
+    space_evidence: str = ''
     metadata: dict = field(default_factory=dict)
 
     @classmethod
@@ -135,6 +166,7 @@ class AnalysisResult:
         pets = _section(payload, 'pets')
         cooking = _section(payload, 'cooking')
         laundry = _section(payload, 'laundry')
+        space = _section(payload, 'space')
         amount = rent.get('amount')
         if isinstance(amount, bool) or not isinstance(amount, int) or amount < 0:
             amount = None
@@ -153,6 +185,10 @@ class AnalysisResult:
             cooking_evidence=_text(cooking.get('evidence')),
             laundry_status=laundry.get('status') if laundry.get('status') in _LAUNDRY_STATUSES else UNKNOWN,
             laundry_evidence=_text(laundry.get('evidence')),
+            space_layout=space.get('layout') if space.get('layout') in _SPACE_LAYOUTS else UNKNOWN,
+            space_housing_type=space.get('housing_type') if space.get('housing_type') in _SPACE_HOUSING_TYPES else UNKNOWN,
+            space_arrangement=space.get('arrangement') if space.get('arrangement') in _SPACE_ARRANGEMENTS else UNKNOWN,
+            space_evidence=_text(space.get('evidence')),
         )
 
     def to_dict(self):
@@ -174,6 +210,10 @@ class AnalysisResult:
             cooking_evidence=_text(payload.get('cooking_evidence')),
             laundry_status=payload.get('laundry_status', UNKNOWN),
             laundry_evidence=_text(payload.get('laundry_evidence')),
+            space_layout=payload.get('space_layout', UNKNOWN),
+            space_housing_type=payload.get('space_housing_type', UNKNOWN),
+            space_arrangement=payload.get('space_arrangement', UNKNOWN),
+            space_evidence=_text(payload.get('space_evidence')),
             metadata=payload.get('metadata', {}) if isinstance(payload.get('metadata', {}), dict) else {},
         )
 
@@ -188,7 +228,12 @@ class AnalysisResult:
         pets = {'allowed': '可养宠物', 'not_allowed': '禁止宠物', 'conditional': '宠物有条件', UNKNOWN: '宠物未知'}[self.pets_status]
         cooking = {'allowed': '允许做饭', 'not_allowed': '禁止做饭', 'conditional': '做饭有条件', UNKNOWN: '做饭未知'}[self.cooking_status]
         laundry = {'in_unit': '房内洗衣机', 'shared': '共享洗衣机', 'none': '无洗衣机', UNKNOWN: '洗衣设施未知'}[self.laundry_status]
-        return '；'.join((rent, pets, cooking, laundry)) + '（以原帖证据为准）'
+        layout = {'studio': 'Studio', '1b1b': '1B1B', '2b2b': '2B2B', 'room': '房间', UNKNOWN: ''}[self.space_layout]
+        housing_type = {'adu': 'ADU', 'apartment': '公寓', 'house': '独立屋', 'condo': 'Condo', UNKNOWN: ''}[self.space_housing_type]
+        arrangement = {'entire_unit': '整租', 'private_room': '独立房间', 'shared_room': '合租', UNKNOWN: ''}[self.space_arrangement]
+        space_labels = [label for label in (layout, housing_type, arrangement) if label]
+        space = '房型 ' + ' · '.join(space_labels) if space_labels else '房型未知'
+        return '；'.join((space, rent, pets, cooking, laundry)) + '（以原帖证据为准）'
 
 
 class AnalysisProvider(ABC):
@@ -212,6 +257,13 @@ def build_analysis_prompt(title, content=''):
         'Examples: "Cats allowed" is pets allowed; "No pets" is pets not_allowed; "with approval" is conditional; '
         '"Full kitchen and stove available" is cooking allowed; "Kitchen use is not allowed" is cooking not_allowed; '
         '"Washer/dryer in unit" is laundry in_unit; "Laundry is shared" is laundry shared. '
+        'For space, use layout for studio/1B1B/2B2B/generic room, housing_type for ADU/apartment/house/condo, '
+        'and arrangement for entire unit/private room/shared room. Examples: "studio ADU entire unit" maps to '
+        'layout studio, housing_type adu, arrangement entire_unit; "1B1B apartment" maps to layout 1b1b and '
+        'housing_type apartment; "private bedroom in a shared house" maps to layout room, housing_type house, '
+        'arrangement private_room; "private bedroom (not shared) in a house with roommates" is private_room, while '
+        '"shared bedroom with another person" is shared_room. Do not infer a whole-unit or shared arrangement when '
+        'the text does not say it. '
         'Copy a short exact supporting phrase into evidence for every non-unknown value.\n\n'
         f'TITLE:\n{title.strip()}\n\nCONTENT:\n{content.strip()}'
     )

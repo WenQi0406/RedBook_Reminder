@@ -8,6 +8,16 @@ This document describes the current V1.0 MVP and the first V2.0 analysis iterati
 
 The V1.0 baseline focuses on single-keyword monitoring, verified “Latest” sorting, silent baseline creation, cross-restart deduplication, openable post links, and visible failures. V2.0 now adds an optional local-LLM analysis layer. BayRent does not contact landlords, bypass login or verification, or include cloud deployment, an administration dashboard, or multi-platform notifications.
 
+### 1.1 V2.0 delivery status
+
+| State | Delivered scope |
+| --- | --- |
+| Implemented | Provider interface, local Ollama provider, OpenAI-compatible extension point, structured extraction, note-level caching, evidence validation, and Windows setup scripts. |
+| Implemented | Space extraction split into layout (`studio`, `1b1b`, `2b2b`, `room`), housing type (`adu`, `apartment`, `house`, `condo`), and arrangement (`entire_unit`, `private_room`, `shared_room`). |
+| Verified locally | `gemma3:4b` installed through PowerShell; three synthetic rental listings passed the real local-model test; current full test suite passes 35/35. |
+| In progress | Coverage evaluation on user-approved real titles and end-to-end AI-enabled notification review. |
+| Deferred | Image/OCR analysis, dashboards, cloud deployment, and multi-platform notifications. |
+
 The user completes login, verification, Bark Device Key entry, and device confirmation locally. Browser sessions, the database, and logs stay on the local machine and must not be committed or shared.
 
 ## 2. Runtime architecture
@@ -112,7 +122,7 @@ Desktop notification uses Windows `winsound.MessageBeep()` and terminal output. 
 
 The user may enter a Bark Device Key or a complete push URL. The key stays in the current process only: it is not written to configuration or logs and is not committed to Git. A test notification is sent before normal monitoring continues. Post notifications contain the public post URL without search-process query parameters.
 
-The V2.0 analysis layer in `analysis.py` sends the title to a selected `AnalysisProvider`. `OllamaAnalysisProvider` uses the local `/api/generate` endpoint and a JSON schema for rent, pets, cooking, and laundry fields. `AnalysisResult` normalizes unsupported or missing values to `unknown`, keeps evidence text, and produces a conservative notification summary. Provider output is checked against the supplied title: evidence must exist in the title, and a rent amount must be present as a complete number; otherwise the field is downgraded to `unknown`. Results are cached by note ID, provider, and model in `note_analysis`. `OpenAICompatibleAnalysisProvider` is an extension point and is not called unless explicitly enabled.
+The V2.0 analysis layer in `analysis.py` sends the title to a selected `AnalysisProvider`. `OllamaAnalysisProvider` uses the local `/api/generate` endpoint and a JSON schema for rent, pets, cooking, laundry, and space fields. Space is split into `layout` (`studio`, `1b1b`, `2b2b`, `room`), `housing_type` (`adu`, `apartment`, `house`, `condo`), and `arrangement` (`entire_unit`, `private_room`, `shared_room`). `AnalysisResult` normalizes unsupported or missing values to `unknown`, keeps evidence text, and produces a conservative notification summary. Provider output is checked against the supplied title: evidence must exist in the title, and a rent amount must be present as a complete number; otherwise the field is downgraded to `unknown`. Results are cached by note ID, provider, and model in `note_analysis`. `OpenAICompatibleAnalysisProvider` is an extension point and is not called unless explicitly enabled.
 
 ## 7. Logging and recovery
 
@@ -156,7 +166,7 @@ When `analysis.enabled` is `true`, `OllamaAnalysisProvider` sends the title to t
 Run the full test suite:
 
 ```powershell
-.venv\\Scripts\\python.exe -m unittest -v test_monitor.py
+.venv\\Scripts\\python.exe -m unittest discover -p "test*.py" -v
 ```
 
 Or run `test.cmd`.
@@ -193,6 +203,16 @@ Future changes should add a reproducing test first, make the smallest useful cha
 ## 1. 范围与边界
 
 V1.0 基线聚焦单关键词监控、确认“最新”排序、首次静默建档、跨重启去重、可打开的帖子链接和失败可见性。V2.0 已加入可选的本地大语言模型分析层。程序不会联系房东、绕过登录或验证，也不包含云端部署、管理面板和多平台通知。
+
+### 1.1 V2.0 交付状态
+
+| 状态 | 已交付内容 |
+| --- | --- |
+| 已实现 | Provider 接口、本地 Ollama、OpenAI-compatible 扩展点、结构化分析、按帖子缓存、证据校验和 Windows 部署脚本。 |
+| 已实现 | 房型拆分为户型（Studio/1B1B/2B2B/房间）、房屋类型（ADU/公寓/独立屋/Condo）和入住安排（整租/独立房间/合租）。 |
+| 本机已验证 | 已通过 PowerShell 安装 `gemma3:4b`；3 条合成租房信息通过真实本地模型测试；当前完整测试 35/35 通过。 |
+| 进行中 | 使用用户允许的真实标题评估覆盖率，并验证开启 AI 后的完整通知流程。 |
+| 暂缓 | 图片/OCR 分析、管理面板、云部署和多平台通知。 |
 
 真实登录、验证码/验证、Bark Device Key 和设备确认都由用户在本机完成。浏览器 session、数据库和日志只保存在本机，不应提交或分享。
 
@@ -242,7 +262,7 @@ V1.0 基线聚焦单关键词监控、确认“最新”排序、首次静默建
 
 `config.json` 的 `keywords` 配置搜索词，`minutes` 和 `minutes_max` 配置成功轮次后的随机等待范围，`budget` 用于预算判断，`exclude` 配置排除词，`latest_required` 控制是否强制确认最新排序，`analysis` 配置可选的本地/兼容 API 分析 Provider。默认范围为 5–20 分钟，用于限速而不是规避检测。修改后需要重启 `start.cmd`。
 
-启用 AI 后，默认通过本地 Ollama `/api/generate` 发送标题并要求 JSON Schema 输出；结果按帖子 ID、Provider 和模型缓存到 `note_analysis`。`AnalysisResult` 会把缺失或不支持的值规范化为 `unknown`，并保留证据片段。Provider 还会核对证据是否出现在标题中，以及租金金额是否完整；不满足时降级为“未知”。未明确启用时不会调用任何外部 API。
+启用 AI 后，默认通过本地 Ollama `/api/generate` 发送标题并要求 JSON Schema 输出；结果按帖子 ID、Provider 和模型缓存到 `note_analysis`。房型拆分为户型（Studio/1B1B/2B2B/房间）、房屋类型（ADU/公寓/独立屋/Condo）和入住安排（整租/独立房间/合租）。`AnalysisResult` 会把缺失或不支持的值规范化为 `unknown`，并保留证据片段。Provider 还会核对证据是否出现在标题中，以及租金金额是否完整；不满足时降级为“未知”。未明确启用时不会调用任何外部 API。
 
 ## 9. 测试与验收
 

@@ -13,25 +13,34 @@ from analysis import (
 
 SYNTHETIC_LISTINGS = (
     {
-        'title': 'Sunnyvale private room $1,950/month. Cats allowed. Full kitchen and stove available. Washer/dryer in unit.',
+        'title': 'Sunnyvale studio ADU entire unit $1,950/month. Cats allowed. Full kitchen and stove available. Washer/dryer in unit.',
         'rent_amount': 1950,
         'pets': 'allowed',
         'cooking': 'allowed',
         'laundry': 'in_unit',
+        'space_layout': 'studio',
+        'space_housing_type': 'adu',
+        'space_arrangement': 'entire_unit',
     },
     {
-        'title': 'San Jose furnished room $2,400/month. No pets. Kitchen use is not allowed. Laundry is shared.',
+        'title': 'San Jose furnished 1B1B apartment entire unit $2,400/month. No pets. Kitchen use is not allowed. Laundry is shared.',
         'rent_amount': 2400,
         'pets': 'not_allowed',
         'cooking': 'not_allowed',
         'laundry': 'shared',
+        'space_layout': '1b1b',
+        'space_housing_type': 'apartment',
+        'space_arrangement': 'entire_unit',
     },
     {
-        'title': 'Cupertino room $1,800/month. Small dog considered with approval. Cooking allowed only with host approval. Laundry details not provided.',
+        'title': 'Cupertino private bedroom (not shared) in a house with roommates $1,800/month. Small dog considered with approval. Cooking allowed only with host approval. Laundry details not provided.',
         'rent_amount': 1800,
         'pets': 'conditional',
         'cooking': 'conditional',
         'laundry': 'unknown',
+        'space_layout': 'room',
+        'space_housing_type': 'house',
+        'space_arrangement': 'private_room',
     },
 )
 
@@ -57,6 +66,9 @@ class AnalysisTests(unittest.TestCase):
             self.assertIn(item['pets'], {'allowed', 'not_allowed', 'conditional', 'unknown'})
             self.assertIn(item['cooking'], {'allowed', 'not_allowed', 'conditional', 'unknown'})
             self.assertIn(item['laundry'], {'in_unit', 'shared', 'none', 'unknown'})
+            self.assertIn(item['space_layout'], {'studio', '1b1b', '2b2b', 'room', 'unknown'})
+            self.assertIn(item['space_housing_type'], {'adu', 'apartment', 'house', 'condo', 'unknown'})
+            self.assertIn(item['space_arrangement'], {'entire_unit', 'private_room', 'shared_room', 'unknown'})
 
     def test_analysis_result_normalizes_unknown_values(self):
         result = AnalysisResult.from_payload({
@@ -67,6 +79,20 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual(result.rent_currency, 'unknown')
         self.assertEqual(result.pets_status, 'unknown')
         self.assertIn('租金待核实', result.summary(2000))
+
+    def test_space_type_is_structured_and_shown_in_summary(self):
+        result = AnalysisResult.from_payload({
+            'space': {
+                'layout': '1b1b',
+                'housing_type': 'adu',
+                'arrangement': 'entire_unit',
+                'evidence': '1B1B ADU entire unit',
+            }
+        })
+        self.assertEqual(result.space_layout, '1b1b')
+        self.assertEqual(result.space_housing_type, 'adu')
+        self.assertEqual(result.space_arrangement, 'entire_unit')
+        self.assertIn('房型 1B1B · ADU · 整租', result.summary(2000))
 
     def test_provider_rejects_partial_rent_amount_from_model_evidence(self):
         response_payload = {'response': json.dumps({
@@ -86,9 +112,10 @@ class AnalysisTests(unittest.TestCase):
             'pets': {'status': 'conditional', 'evidence': 'small pets considered'},
             'cooking': {'status': 'allowed', 'evidence': 'kitchen available'},
             'laundry': {'status': 'in_unit', 'evidence': 'washer/dryer in unit'},
+            'space': {'layout': '1b1b', 'housing_type': 'apartment', 'arrangement': 'entire_unit', 'evidence': '1B1B apartment entire unit'},
         })}
         with patch('analysis.urlopen', return_value=Response(response_payload)) as open_url:
-            result = OllamaAnalysisProvider(model='local-test').analyze('Sunnyvale $2,000; washer/dryer in unit')
+            result = OllamaAnalysisProvider(model='local-test').analyze('Sunnyvale 1B1B apartment entire unit $2,000; washer/dryer in unit')
         request = open_url.call_args.args[0]
         body = json.loads(request.data.decode('utf-8'))
         self.assertEqual(request.full_url, 'http://127.0.0.1:11434/api/generate')
@@ -97,6 +124,7 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual(body['format']['type'], 'object')
         self.assertEqual(result.rent_amount, 2000)
         self.assertEqual(result.laundry_status, 'in_unit')
+        self.assertEqual(result.space_layout, '1b1b')
 
     def test_openai_compatible_provider_is_extensible(self):
         response_payload = {'choices': [{'message': {'content': json.dumps({
@@ -104,14 +132,16 @@ class AnalysisTests(unittest.TestCase):
             'pets': {'status': 'unknown', 'evidence': ''},
             'cooking': {'status': 'unknown', 'evidence': ''},
             'laundry': {'status': 'shared', 'evidence': 'shared laundry'},
+            'space': {'layout': 'room', 'housing_type': 'house', 'arrangement': 'private_room', 'evidence': 'private room house'},
         })}}]}
         with patch('analysis.urlopen', return_value=Response(response_payload)) as open_url:
             result = OpenAICompatibleAnalysisProvider(
                 'http://provider.test', 'model-x', api_key_env='TEST_ANALYSIS_KEY'
-            ).analyze('listing with shared laundry')
+            ).analyze('private room house listing with shared laundry')
         request = open_url.call_args.args[0]
         self.assertEqual(request.full_url, 'http://provider.test/v1/chat/completions')
         self.assertEqual(result.laundry_status, 'shared')
+        self.assertEqual(result.space_arrangement, 'private_room')
 
     def test_provider_factory_is_disabled_by_default(self):
         self.assertIsNone(create_analysis_provider({}))
@@ -130,6 +160,9 @@ class AnalysisTests(unittest.TestCase):
                 self.assertEqual(result.pets_status, listing['pets'])
                 self.assertEqual(result.cooking_status, listing['cooking'])
                 self.assertEqual(result.laundry_status, listing['laundry'])
+                self.assertEqual(result.space_layout, listing['space_layout'])
+                self.assertEqual(result.space_housing_type, listing['space_housing_type'])
+                self.assertEqual(result.space_arrangement, listing['space_arrangement'])
                 self.assertTrue(result.rent_evidence or result.pets_evidence or result.cooking_evidence)
 
 
